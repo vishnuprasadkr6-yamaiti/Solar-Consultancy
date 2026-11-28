@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Patterns
 import androidx.core.content.FileProvider
 import androidx.room.withTransaction
@@ -11,6 +12,7 @@ import com.example.data.local.ChecklistProjectStatusRow
 import com.example.data.local.CustomerEntity
 import com.example.data.local.PreferencesStore
 import com.example.data.local.ProjectChecklist
+import com.example.data.local.ProjectDocument
 import com.example.data.local.ProjectEntity
 import com.example.data.local.ProjectPhoto
 import com.example.data.local.SequenceCounterEntity
@@ -63,6 +65,7 @@ class SolarRepository(
     private val projectDao = db.projectDao()
     private val checklistDao = db.projectChecklistDao()
     private val photoDao = db.projectPhotoDao()
+    private val documentDao = db.projectDocumentDao()
     private val activityDao = db.activityLogDao()
     private val counterDao = db.sequenceCounterDao()
     private val settingsDao = db.settingsDao()
@@ -92,6 +95,12 @@ class SolarRepository(
 
     fun observeProjectPhotos(projectId: String): Flow<List<ProjectPhoto>> =
         photoDao.observePhotosForProject(projectId)
+
+    fun observeCustomerDocuments(customerId: String): Flow<List<ProjectDocument>> =
+        documentDao.observeDocumentsForCustomer(customerId)
+
+    fun observeProjectDocuments(projectId: String): Flow<List<ProjectDocument>> =
+        documentDao.observeDocumentsForProject(projectId)
 
     fun observeCustomerActivity(customerId: String): Flow<List<ActivityLogEntity>> =
         activityDao.observeActivityForCustomer(customerId)
@@ -578,6 +587,151 @@ class SolarRepository(
         }
     }
 
+    private fun resolvePickedDocumentMeta(uri: Uri): Pair<String, Long> {
+        var displayName: String? = null
+        var sizeBytes = -1L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        sizeBytes = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        }
+        val fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "document_${System.currentTimeMillis()}.pdf"
+        val cleanName = (displayName ?: fallbackName)
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+            .trim()
+            .ifEmpty { fallbackName }
+        return cleanName to sizeBytes
+    }
+
+    private fun inferDocumentMimeType(uri: Uri, fileName: String): String {
+        val resolverType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (!resolverType.isNullOrBlank() && resolverType != "application/octet-stream") {
+            return resolverType
+        }
+        return when (fileName.substringAfterLast('.', "").lowercase(Locale.ENGLISH)) {
+            "pdf" -> "application/pdf"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            else -> "application/pdf"
+        }
+    }
+
+    suspend fun savePickedDocuments(
+        projectId: String,
+        sourceUris: List<Uri>
+    ): Result<List<ProjectDocument>> = withContext(Dispatchers.IO) {
+        if (sourceUris.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Select at least one document."))
+        }
+        val docsDir = File(context.filesDir, "project_documents/$projectId").apply { mkdirs() }
+        val copiedFiles = mutableListOf<File>()
+
+        val result = runCatching {
+            val prepared = sourceUris.mapIndexed { idx, sourceUri ->
+                val (displayName, _) = resolvePickedDocumentMeta(sourceUri)
+                val mimeType = inferDocumentMimeType(sourceUri, displayName)
+                val storedFileName = "${System.currentTimeMillis()}_${idx}_${displayName.replace(" ", "_")}"
+                val destFile = File(docsDir, storedFileName)
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    destFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IllegalStateException("Unable to read '$displayName'.")
+                if (!destFile.exists() || destFile.length() == 0L) {
+                    destFile.delete()
+                    throw IllegalStateException("Selected document '$displayName' is empty.")
+                }
+                copiedFiles.add(destFile)
+                val localUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    destFile
+                )
+                Triple(displayName, mimeType, destFile.length() to localUri.toString())
+            }
+
+            db.withTransaction {
+                val project = projectDao.getProjectById(projectId)
+                    ?: throw IllegalStateException("Project $projectId not found.")
+                val customer = customerDao.getCustomerById(project.customerId)
+                val now = System.currentTimeMillis()
+                val entities = prepared.map { (displayName, mimeType, sizeAndUri) ->
+                    val (sizeBytes, localUri) = sizeAndUri
+                    ProjectDocument(
+                        id = nextFormattedId("DOC"),
+                        projectId = projectId,
+                        fileName = displayName,
+                        mimeType = mimeType,
+                        sizeBytes = sizeBytes,
+                        localUri = localUri,
+                        addedAt = now
+                    )
+                }
+                documentDao.insertDocuments(entities)
+                projectDao.updateProject(project.copy(updatedAt = now))
+                if (customer != null) {
+                    customerDao.updateCustomer(customer.copy(updatedAt = now))
+                }
+                logActivityInternal(
+                    entityType = "DOCUMENT",
+                    entityId = entities.first().id,
+                    customerId = project.customerId,
+                    description = "${entities.size} document(s) attached to project ${project.id}: ${entities.joinToString(", ") { it.fileName }}.",
+                    timestamp = now
+                )
+                entities
+            }
+        }
+        if (result.isFailure) {
+            copiedFiles.forEach { file -> runCatching { file.delete() } }
+        }
+        result
+    }
+
+    suspend fun deleteProjectDocument(documentId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val doc = documentDao.getDocumentById(documentId) ?: return@runCatching
+            val project = projectDao.getProjectById(doc.projectId)
+            db.withTransaction {
+                documentDao.deleteDocumentById(documentId)
+                if (project != null) {
+                    logActivityInternal(
+                        entityType = "DOCUMENT",
+                        entityId = documentId,
+                        customerId = project.customerId,
+                        description = "Document '${doc.fileName}' ($documentId) removed from project ${project.id}.",
+                        timestamp = System.currentTimeMillis()
+                    )
+                }
+            }
+            runCatching {
+                val uri = Uri.parse(doc.localUri)
+                val filename = uri.lastPathSegment
+                if (!filename.isNullOrBlank()) {
+                    val file = File(context.filesDir, "project_documents/${doc.projectId}/$filename")
+                    if (file.exists()) file.delete()
+                }
+            }
+            Unit
+        }
+    }
+
     suspend fun recordQuoteGenerated(
         projectId: String,
         totalQuoteAmount: Double,
@@ -767,6 +921,7 @@ class SolarRepository(
             customerCount = customerDao.countCustomers(),
             projectCount = projectDao.countProjects(),
             checklistCount = checklistDao.countChecklistItems(),
+            documentCount = documentDao.countDocuments(),
             photoCount = photoDao.countPhotos(),
             activityCount = activityDao.countActivities(),
             databaseSizeBytes = sizeBytes
@@ -776,6 +931,7 @@ class SolarRepository(
     suspend fun resetAllApplicationData(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             db.withTransaction {
+                documentDao.deleteAllDocuments()
                 photoDao.deleteAllPhotos()
                 checklistDao.deleteAllChecklistItems()
                 projectDao.deleteAllProjects()
@@ -784,6 +940,7 @@ class SolarRepository(
                 counterDao.deleteAllCounters()
                 settingsDao.upsertSettings(SettingsEntity())
             }
+            File(context.filesDir, "project_documents").deleteRecursively()
             File(context.filesDir, "project_photos").deleteRecursively()
             File(context.filesDir, "quotes").deleteRecursively()
             preferencesStore.resetDashboardPreferences()

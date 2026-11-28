@@ -13,11 +13,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProjectEntity::class,
         ProjectChecklist::class,
         ProjectPhoto::class,
+        ProjectDocument::class,
         ActivityLogEntity::class,
         SequenceCounterEntity::class,
         SettingsEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun projectChecklistDao(): ProjectChecklistDao
     abstract fun projectPhotoDao(): ProjectPhotoDao
+    abstract fun projectDocumentDao(): ProjectDocumentDao
     abstract fun activityLogDao(): ActivityLogDao
     abstract fun sequenceCounterDao(): SequenceCounterDao
     abstract fun settingsDao(): SettingsDao
@@ -71,6 +73,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `project_documents` (
+                        `id` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `mimeType` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `localUri` TEXT NOT NULL,
+                        `addedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`projectId`) REFERENCES `projects`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_documents_projectId` ON `project_documents` (`projectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_documents_addedAt` ON `project_documents` (`addedAt`)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -81,7 +105,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

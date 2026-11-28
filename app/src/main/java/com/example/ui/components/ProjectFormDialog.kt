@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,14 +10,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -25,8 +36,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -37,7 +51,8 @@ import com.example.data.local.ProjectEntity
 import com.example.data.model.ProjectStatus
 import com.example.data.model.ProjectType
 import com.example.data.repository.ProjectInput
-import com.example.util.Formatters
+import com.example.util.LocationHelper
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,9 +98,6 @@ fun ProjectFormDialog(
                 ?: ProjectStatus.ACTIVE
         )
     }
-    var expectedDateText by remember(initialProject) {
-        mutableStateOf(Formatters.formatEditableDate(initialProject?.expectedCompletionDate))
-    }
     var quotationText by remember(initialProject) {
         mutableStateOf(
             if (initialProject != null && initialProject.quotationAmount > 0) {
@@ -97,10 +109,44 @@ fun ProjectFormDialog(
     }
     var notes by remember(initialProject) { mutableStateOf(initialProject?.notes ?: "") }
     var localValidationError by remember { mutableStateOf<String?>(null) }
+    var isFetchingLocation by remember { mutableStateOf(false) }
 
     var typeExpanded by remember { mutableStateOf(false) }
     var stageExpanded by remember { mutableStateOf(false) }
     var statusExpanded by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val coroutineScope = rememberCoroutineScope()
+
+    fun performLocationLookup() {
+        if (isFetchingLocation) return
+        localValidationError = null
+        isFetchingLocation = true
+        coroutineScope.launch {
+            LocationHelper.fetchCurrentLocationAddress(context).fold(
+                onSuccess = { resolved ->
+                    location = resolved
+                },
+                onFailure = { err ->
+                    localValidationError = err.message ?: "Unable to fetch current location."
+                }
+            )
+            isFetchingLocation = false
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            performLocationLookup()
+        } else {
+            localValidationError = "Location permission denied. You can paste or type the address manually."
+        }
+    }
 
     Dialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -219,16 +265,72 @@ fun ProjectFormDialog(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = location,
-                        onValueChange = { location = it },
-                        label = { Text("Installation Location *") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("project_location_input")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = location,
+                            onValueChange = { location = it },
+                            label = { Text("Installation Location *") },
+                            placeholder = { Text("Paste address or GPS link, or fetch current location") },
+                            minLines = 2,
+                            maxLines = 3,
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { pasted ->
+                                            location = pasted
+                                            localValidationError = null
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("project_paste_location_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPaste,
+                                        contentDescription = "Paste location"
+                                    )
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("project_location_input")
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    performLocationLookup()
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !isFetchingLocation && !isSaving,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("project_fetch_location_button")
+                        ) {
+                            if (isFetchingLocation) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Fetching Current Location...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.MyLocation,
+                                    contentDescription = "Fetch current location",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Use Current Location (Optional)")
+                            }
+                        }
+                    }
 
                     ExposedDropdownMenuBox(
                         expanded = stageExpanded,
@@ -264,63 +366,46 @@ fun ProjectFormDialog(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ExposedDropdownMenuBox(
+                        expanded = statusExpanded,
+                        onExpandedChange = { statusExpanded = !statusExpanded }
                     ) {
-                        ExposedDropdownMenuBox(
+                        OutlinedTextField(
+                            value = selectedStatus.label,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Status") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statusExpanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .testTag("project_status_dropdown")
+                        )
+                        ExposedDropdownMenu(
                             expanded = statusExpanded,
-                            onExpandedChange = { statusExpanded = !statusExpanded },
-                            modifier = Modifier.weight(1f)
+                            onDismissRequest = { statusExpanded = false }
                         ) {
-                            OutlinedTextField(
-                                value = selectedStatus.label,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Status") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statusExpanded) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                    .testTag("project_status_dropdown")
-                            )
-                            ExposedDropdownMenu(
-                                expanded = statusExpanded,
-                                onDismissRequest = { statusExpanded = false }
-                            ) {
-                                ProjectStatus.entries.forEach { status ->
-                                    DropdownMenuItem(
-                                        text = { Text(status.label) },
-                                        onClick = {
-                                            selectedStatus = status
-                                            statusExpanded = false
-                                        }
-                                    )
-                                }
+                            ProjectStatus.entries.forEach { status ->
+                                DropdownMenuItem(
+                                    text = { Text(status.label) },
+                                    onClick = {
+                                        selectedStatus = status
+                                        statusExpanded = false
+                                    }
+                                )
                             }
                         }
-
-                        OutlinedTextField(
-                            value = expectedDateText,
-                            onValueChange = { expectedDateText = it },
-                            label = { Text("Target Date") },
-                            placeholder = { Text("YYYY-MM-DD") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1.1f)
-                                .testTag("project_target_date_input")
-                        )
                     }
 
                     OutlinedTextField(
                         value = assignedPerson,
                         onValueChange = { assignedPerson = it },
-                        label = { Text("Assigned Engineer / Person (Optional)") },
+                        label = { Text("Authorized Person (Optional)") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("project_assigned_input")
+                            .testTag("project_authorized_person_input")
                     )
 
                     OutlinedTextField(
@@ -368,16 +453,6 @@ fun ProjectFormDialog(
                                 localValidationError = "Enter a valid non-negative quotation amount."
                                 return@Button
                             }
-                            val parsedDate = if (expectedDateText.isBlank()) {
-                                null
-                            } else {
-                                Formatters.parseEditableDate(expectedDateText).also { parsed ->
-                                    if (parsed == null) {
-                                        localValidationError = "Target date must use YYYY-MM-DD format (e.g., 2026-12-30)."
-                                    }
-                                }
-                            }
-                            if (localValidationError != null) return@Button
 
                             onSave(
                                 ProjectInput(
@@ -389,7 +464,7 @@ fun ProjectFormDialog(
                                     assignedPerson = assignedPerson,
                                     currentStage = selectedStage,
                                     status = selectedStatus,
-                                    expectedCompletionDate = parsedDate,
+                                    expectedCompletionDate = null,
                                     quotationAmount = parsedQuotation,
                                     notes = notes
                                 )

@@ -82,6 +82,7 @@ data class DatabaseStats(
     val customerCount: Int = 0,
     val projectCount: Int = 0,
     val checklistCount: Int = 0,
+    val documentCount: Int = 0,
     val photoCount: Int = 0,
     val activityCount: Int = 0,
     val databaseSizeBytes: Long = 0L

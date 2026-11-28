@@ -1,11 +1,10 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,29 +20,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.SolarPower
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -62,38 +65,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.CustomerEntity
 import com.example.data.local.ProjectChecklist
+import com.example.data.local.ProjectDocument
 import com.example.data.local.ProjectEntity
-import com.example.data.local.ProjectPhoto
 import com.example.data.model.ProjectStatus
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.CustomerFormDialog
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.ErrorBanner
 import com.example.ui.components.IdPill
 import com.example.ui.components.ProjectFormDialog
-import com.example.ui.components.ProjectStatusBadge
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SolarCard
-import com.example.ui.components.StageProgressionDialog
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.StatusActiveBg
+import com.example.ui.theme.StatusActiveText
 import com.example.ui.theme.StatusArchivedBg
 import com.example.ui.theme.StatusArchivedText
+import com.example.ui.theme.StatusCompletedBg
+import com.example.ui.theme.StatusCompletedText
 import com.example.util.Formatters
-import java.io.File
 
-private enum class CustomerDetailTab(val label: String) {
-    PROJECTS("Projects"),
-    CHECKLIST("Checklist"),
-    ACTIVITY("Activity")
-}
+private val SUPPORTED_DOCUMENT_MIME_TYPES = arrayOf(
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,87 +108,46 @@ fun CustomerDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    var selectedChecklistProjectId by remember { mutableStateOf<String?>(null) }
-    var newChecklistStepTitle by remember { mutableStateOf("") }
-
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Projects, 1 = Checklist, 2 = Activity
     var showEditCustomer by remember { mutableStateOf(false) }
     var showArchiveConfirm by remember { mutableStateOf(false) }
     var showAddProject by remember { mutableStateOf(false) }
     var editingProject by remember { mutableStateOf<ProjectEntity?>(null) }
-    var stagingProject by remember { mutableStateOf<ProjectEntity?>(null) }
-    var previewPhoto by remember { mutableStateOf<ProjectPhoto?>(null) }
+    var stageChangeProject by remember { mutableStateOf<ProjectEntity?>(null) }
     var editingChecklistNote by remember { mutableStateOf<ProjectChecklist?>(null) }
+    var addingStepProjectId by remember { mutableStateOf<String?>(null) }
 
-    var pendingCaptureProjectId by remember { mutableStateOf<String?>(null) }
-    var pendingCaptureTarget by remember { mutableStateOf<Pair<File, Uri>?>(null) }
-    var pendingGalleryProjectId by remember { mutableStateOf<String?>(null) }
+    var pendingDocumentProjectId by remember { mutableStateOf<String?>(null) }
+    var deleteDocumentTarget by remember { mutableStateOf<ProjectDocument?>(null) }
 
-    val pickVisualMediaLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { pickedUri ->
-        val projectId = pendingGalleryProjectId
-        if (pickedUri != null && projectId != null) {
-            viewModel.onGalleryPhotoPicked(projectId, pickedUri)
-        }
-        pendingGalleryProjectId = null
-    }
-
-    val takePictureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        val projectId = pendingCaptureProjectId
-        val target = pendingCaptureTarget
-        if (success && projectId != null && target != null) {
-            viewModel.onPhotoCaptured(
-                projectId = projectId,
-                localFile = target.first,
-                localUri = target.second
-            )
-        } else {
-            target?.first?.delete()
-        }
-        pendingCaptureProjectId = null
-        pendingCaptureTarget = null
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val projectId = pendingCaptureProjectId
-        if (granted && projectId != null) {
-            val target = viewModel.createPhotoCaptureTarget(projectId)
-            pendingCaptureTarget = target
-            takePictureLauncher.launch(target.second)
-        } else {
-            pendingCaptureProjectId = null
-            viewModel.showTransientMessage("Camera permission is required to capture site photos.")
+    val multiDocumentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { pickedUris ->
+        val projectId = pendingDocumentProjectId
+        pendingDocumentProjectId = null
+        if (projectId != null && pickedUris.isNotEmpty()) {
+            viewModel.onDocumentsPicked(projectId, pickedUris)
         }
     }
 
-    fun launchCameraForProject(projectId: String) {
-        pendingCaptureProjectId = projectId
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasPermission) {
-            val target = viewModel.createPhotoCaptureTarget(projectId)
-            pendingCaptureTarget = target
-            takePictureLauncher.launch(target.second)
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+    fun launchDocumentPickerForProject(projectId: String) {
+        pendingDocumentProjectId = projectId
+        multiDocumentPickerLauncher.launch(SUPPORTED_DOCUMENT_MIME_TYPES)
     }
 
-    fun launchGalleryForProject(projectId: String) {
-        pendingGalleryProjectId = projectId
-        pickVisualMediaLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+    fun openAttachedDocument(doc: ProjectDocument) {
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(doc.localUri), doc.mimeType)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Open ${doc.fileName}"))
+        }.onFailure {
+            viewModel.showTransientMessage("No app found on this device to open ${doc.fileName}.")
+        }
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -195,31 +158,21 @@ fun CustomerDetailScreen(
         }
     }
 
+    val customer = state.customer
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = state.customer?.fullName ?: "Customer Details",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        state.customer?.let {
-                            Text(
-                                text = it.id,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("customer_detail_back_button")
+                        modifier = Modifier.testTag("detail_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
@@ -227,44 +180,61 @@ fun CustomerDetailScreen(
                         )
                     }
                 },
+                title = {
+                    Column {
+                        Text(
+                            text = customer?.fullName ?: "Customer Details",
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (customer != null) {
+                            Text(
+                                text = customer.id,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
                 actions = {
-                    if (state.customer != null) {
+                    if (customer != null) {
                         IconButton(
                             onClick = {
                                 viewModel.clearError()
                                 showEditCustomer = true
                             },
-                            modifier = Modifier.testTag("edit_customer_button")
+                            modifier = Modifier.testTag("detail_edit_customer_button")
                         ) {
                             Icon(Icons.Outlined.Edit, contentDescription = "Edit Customer")
                         }
                         IconButton(
                             onClick = { showArchiveConfirm = true },
-                            modifier = Modifier.testTag("archive_customer_button")
+                            modifier = Modifier.testTag("detail_archive_customer_button")
                         ) {
                             Icon(
-                                imageVector = if (state.customer?.isArchived == true) {
-                                    Icons.Outlined.Unarchive
-                                } else {
-                                    Icons.Outlined.Archive
-                                },
-                                contentDescription = if (state.customer?.isArchived == true) {
-                                    "Restore Customer"
-                                } else {
-                                    "Archive Customer"
-                                }
+                                imageVector = if (customer.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                contentDescription = if (customer.isArchived) "Restore Customer" else "Archive Customer"
                             )
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                }
             )
         }
     ) { innerPadding ->
-        val customer = state.customer
-        if (!state.isLoading && customer == null) {
+        if (state.isLoading) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+            return@Scaffold
+        }
+
+        if (customer == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -275,180 +245,173 @@ fun CustomerDetailScreen(
                 EmptyStateCard(
                     icon = Icons.Outlined.Person,
                     title = "Customer not found",
-                    description = "This customer record may have been cleared.",
+                    description = "This customer record does not exist in the local database.",
                     action = { Button(onClick = onBack) { Text("Back to Customers") } }
                 )
             }
             return@Scaffold
         }
 
-        if (customer != null) {
-            BoxWithConstraints(
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val maxContentWidth = if (maxWidth >= 840.dp) 1040.dp else 720.dp
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .testTag("customer_detail_list"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                val maxContentWidth = if (maxWidth >= 840.dp) 1040.dp else 720.dp
+                // Customer Profile Card
+                item {
+                    Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                        CustomerProfileCard(
+                            customer = customer,
+                            projectCount = state.projects.size,
+                            activeCapacityKw = state.activeCapacityKw,
+                            totalQuotedAmount = state.totalQuotedAmount,
+                            currencySymbol = state.currencySymbol,
+                            currencyCode = state.currencyCode
+                        )
+                    }
+                }
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("customer_detail_list"),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Profile & Summary Card
-                    item(key = "customer_profile_card") {
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = maxContentWidth)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                // Segmented Workspace Tabs
+                item {
+                    Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                        val totalChecklistSteps = state.checklistsByProject.values.flatten().size
+                        val doneChecklistSteps = state.checklistsByProject.values.flatten().count { it.isCompleted }
+                        TabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.testTag("customer_detail_tabs")
                         ) {
-                            CustomerProfileSummaryCard(
-                                customer = customer,
-                                projectCount = state.projects.size,
-                                activeCapacityKw = state.activeCapacityKw,
-                                totalQuotedAmount = state.totalQuotedAmount,
-                                currencySymbol = state.currencySymbol,
-                                currencyCode = state.currencyCode
+                            Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                text = { Text("Projects (${state.projects.size})") },
+                                modifier = Modifier.testTag("tab_projects")
                             )
+                            Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                text = { Text("Checklist ($doneChecklistSteps/$totalChecklistSteps)") },
+                                modifier = Modifier.testTag("tab_checklist")
+                            )
+                            Tab(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                text = { Text("Activity") },
+                                modifier = Modifier.testTag("tab_activity")
+                            )
+                        }
+                    }
+                }
 
-                            TabRow(
-                                selectedTabIndex = selectedTabIndex,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                            ) {
-                                CustomerDetailTab.entries.forEachIndexed { idx, tab ->
-                                    val tabTitle = when (tab) {
-                                        CustomerDetailTab.PROJECTS -> "Projects (${state.projects.size})"
-                                        CustomerDetailTab.CHECKLIST -> "Checklist"
-                                        CustomerDetailTab.ACTIVITY -> "Activity (${state.activities.size})"
-                                    }
-                                    Tab(
-                                        selected = selectedTabIndex == idx,
-                                        onClick = { selectedTabIndex = idx },
-                                        text = {
-                                            Text(
-                                                text = tabTitle,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                when (selectedTab) {
+                    0 -> {
+                        item {
+                            Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                                SectionHeader(
+                                    title = "Solar Projects (${state.projects.size})",
+                                    subtitle = "Track stages, attach PDF/DOC documents, and create offline PDF quotes",
+                                    action = {
+                                        Button(
+                                            onClick = {
+                                                viewModel.clearError()
+                                                showAddProject = true
+                                            },
+                                            modifier = Modifier.testTag("add_project_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Add,
+                                                contentDescription = "Add Project",
+                                                modifier = Modifier.size(18.dp)
                                             )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Add Project")
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (state.projects.isEmpty()) {
+                            item {
+                                Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                                    EmptyStateCard(
+                                        icon = Icons.Outlined.SolarPower,
+                                        title = "No solar projects yet",
+                                        description = "Add the first solar project for ${customer.fullName} to track capacity, checklist steps, documents, and quotes.",
+                                        action = {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.clearError()
+                                                    showAddProject = true
+                                                }
+                                            ) {
+                                                Text("Add Solar Project")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            items(
+                                count = state.projects.size,
+                                key = { idx -> state.projects[idx].id }
+                            ) { idx ->
+                                val project = state.projects[idx]
+                                Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                                    ProjectCard(
+                                        project = project,
+                                        documents = state.documentsByProject[project.id].orEmpty(),
+                                        availableStages = state.availableStages,
+                                        currencySymbol = state.currencySymbol,
+                                        currencyCode = state.currencyCode,
+                                        onMoveStage = {
+                                            viewModel.clearError()
+                                            stageChangeProject = project
                                         },
-                                        modifier = Modifier.testTag("tab_${tab.name.lowercase()}")
+                                        onEditProject = {
+                                            viewModel.clearError()
+                                            editingProject = project
+                                        },
+                                        onAttachDocuments = { launchDocumentPickerForProject(project.id) },
+                                        onOpenDocument = { doc -> openAttachedDocument(doc) },
+                                        onDeleteDocument = { doc -> deleteDocumentTarget = doc },
+                                        onCreateQuote = { onCreateQuote(project.id) }
                                     )
                                 }
                             }
                         }
                     }
 
-                    when (CustomerDetailTab.entries[selectedTabIndex]) {
-                        CustomerDetailTab.PROJECTS -> {
-                            item(key = "projects_header") {
-                                Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
-                                    SectionHeader(
-                                        title = "Solar Projects (${state.projects.size})",
-                                        subtitle = "Track stages, attach site photos, and create offline PDF quotes",
-                                        action = {
-                                            Button(
-                                                onClick = {
-                                                    viewModel.clearError()
-                                                    showAddProject = true
-                                                },
-                                                modifier = Modifier.testTag("add_project_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Add,
-                                                    contentDescription = "Add Project",
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Add Project")
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-
-                            if (state.projects.isEmpty()) {
-                                item(key = "projects_empty") {
-                                    Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
-                                        EmptyStateCard(
-                                            icon = Icons.Outlined.Bolt,
-                                            title = "No solar projects yet",
-                                            description = "Add the first solar project for ${customer.fullName} to track capacity, checklist steps, site photos, and quotes.",
-                                            action = {
-                                                Button(
-                                                    onClick = {
-                                                        viewModel.clearError()
-                                                        showAddProject = true
-                                                    }
-                                                ) {
-                                                    Text("Create First Project")
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            } else {
-                                items(items = state.projects, key = { it.id }) { project ->
-                                    Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
-                                        ProjectCard(
-                                            project = project,
-                                            stages = state.availableStages,
-                                            photos = state.photosByProject[project.id].orEmpty(),
-                                            currencySymbol = state.currencySymbol,
-                                            currencyCode = state.currencyCode,
-                                            onMoveStage = {
-                                                viewModel.clearError()
-                                                stagingProject = project
-                                            },
-                                            onEdit = {
-                                                viewModel.clearError()
-                                                editingProject = project
-                                            },
-                                            onTakePhoto = { launchCameraForProject(project.id) },
-                                            onPickGalleryPhoto = { launchGalleryForProject(project.id) },
-                                            onPreviewPhoto = { photo -> previewPhoto = photo },
-                                            onCreateQuote = { onCreateQuote(project.id) }
-                                        )
-                                    }
-                                }
+                    1 -> {
+                        item {
+                            Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                                ChecklistsTabContent(
+                                    customerName = customer.fullName,
+                                    projects = state.projects,
+                                    checklistsByProject = state.checklistsByProject,
+                                    onToggleItem = viewModel::toggleChecklistItem,
+                                    onEditNote = { item -> editingChecklistNote = item },
+                                    onAddCustomStep = { projectId -> addingStepProjectId = projectId }
+                                )
                             }
                         }
+                    }
 
-                        CustomerDetailTab.CHECKLIST -> {
-                            checklistTabItems(
-                                projects = state.projects,
-                                selectedProjectId = selectedChecklistProjectId,
-                                onSelectProject = { selectedChecklistProjectId = it },
-                                checklistsByProject = state.checklistsByProject,
-                                onToggleItem = viewModel::toggleChecklistItem,
-                                onEditNote = { editingChecklistNote = it },
-                                newStepTitle = newChecklistStepTitle,
-                                onNewStepTitleChange = { newChecklistStepTitle = it },
-                                onAddCustomStep = { projectId, title ->
-                                    viewModel.addCustomChecklistItem(projectId, title) {
-                                        newChecklistStepTitle = ""
-                                    }
-                                },
-                                onRequestCreateProject = {
-                                    viewModel.clearError()
-                                    showAddProject = true
-                                },
-                                maxContentWidth = maxContentWidth
-                            )
-                        }
-
-                        CustomerDetailTab.ACTIVITY -> {
-                            activityTabItems(
-                                activities = state.activities,
-                                maxContentWidth = maxContentWidth
-                            )
+                    2 -> {
+                        item {
+                            Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) {
+                                ActivityTabContent(activities = state.activities)
+                            }
                         }
                     }
                 }
@@ -456,14 +419,16 @@ fun CustomerDetailScreen(
         }
     }
 
-    if (showEditCustomer && state.customer != null) {
+    if (showEditCustomer && customer != null) {
         CustomerFormDialog(
-            initialCustomer = state.customer,
+            initialCustomer = customer,
             isSaving = state.isSaving,
             errorMessage = state.errorMessage,
             onDismissError = viewModel::clearError,
             onSave = { input ->
-                viewModel.updateCustomer(input) { showEditCustomer = false }
+                viewModel.updateCustomer(input) {
+                    showEditCustomer = false
+                }
             },
             onDismiss = {
                 viewModel.clearError()
@@ -472,15 +437,14 @@ fun CustomerDetailScreen(
         )
     }
 
-    if (showArchiveConfirm && state.customer != null) {
-        val current = state.customer!!
-        val archiving = !current.isArchived
+    if (showArchiveConfirm && customer != null) {
+        val archiving = !customer.isArchived
         ConfirmActionDialog(
-            title = if (archiving) "Archive ${current.id}?" else "Restore ${current.id}?",
+            title = if (archiving) "Archive ${customer.id}?" else "Restore ${customer.id}?",
             message = if (archiving) {
-                "${current.fullName} will be marked as archived."
+                "${customer.fullName} will be moved to Archived."
             } else {
-                "${current.fullName} will return to the active list."
+                "${customer.fullName} will be restored to Active customers."
             },
             confirmLabel = if (archiving) "Archive" else "Restore",
             isDestructive = archiving,
@@ -492,8 +456,7 @@ fun CustomerDetailScreen(
         )
     }
 
-    if (showAddProject && state.customer != null) {
-        val customer = state.customer!!
+    if (showAddProject && customer != null) {
         val defaultLoc = listOf(customer.address, customer.city)
             .filter { it.isNotBlank() }
             .joinToString(", ")
@@ -507,7 +470,9 @@ fun CustomerDetailScreen(
             errorMessage = state.errorMessage,
             onDismissError = viewModel::clearError,
             onSave = { input ->
-                viewModel.createProject(input) { showAddProject = false }
+                viewModel.createProject(input) {
+                    showAddProject = false
+                }
             },
             onDismiss = {
                 viewModel.clearError()
@@ -527,7 +492,9 @@ fun CustomerDetailScreen(
             errorMessage = state.errorMessage,
             onDismissError = viewModel::clearError,
             onSave = { input ->
-                viewModel.updateProject(target.id, input) { editingProject = null }
+                viewModel.updateProject(target.id, input) {
+                    editingProject = null
+                }
             },
             onDismiss = {
                 viewModel.clearError()
@@ -536,56 +503,65 @@ fun CustomerDetailScreen(
         )
     }
 
-    stagingProject?.let { target ->
+    stageChangeProject?.let { target ->
         StageProgressionDialog(
             project = target,
             availableStages = state.availableStages,
             isSaving = state.isSaving,
             errorMessage = state.errorMessage,
             onDismissError = viewModel::clearError,
-            onSaveStage = { newStage, newStatus, note ->
-                viewModel.updateProjectStage(
-                    projectId = target.id,
-                    newStage = newStage,
-                    newStatus = newStatus,
-                    note = note
-                ) {
-                    stagingProject = null
+            onConfirm = { newStage, newStatus, note ->
+                viewModel.updateProjectStage(target.id, newStage, newStatus, note) {
+                    stageChangeProject = null
                 }
             },
             onDismiss = {
                 viewModel.clearError()
-                stagingProject = null
+                stageChangeProject = null
             }
         )
     }
 
-    previewPhoto?.let { photo ->
-        PhotoPreviewDialog(
-            photo = photo,
-            onDelete = {
-                viewModel.deletePhoto(photo.id)
-                previewPhoto = null
-            },
-            onDismiss = { previewPhoto = null }
-        )
-    }
-
-    editingChecklistNote?.let { checklistItem ->
+    editingChecklistNote?.let { item ->
         ChecklistNoteDialog(
-            item = checklistItem,
-            onSave = { updatedNote ->
-                viewModel.updateChecklistItemNote(checklistItem.id, updatedNote)
+            item = item,
+            onSave = { note ->
+                viewModel.updateChecklistItemNote(item.id, note)
                 editingChecklistNote = null
             },
             onDismiss = { editingChecklistNote = null }
         )
     }
+
+    addingStepProjectId?.let { projectId ->
+        AddChecklistStepDialog(
+            onAdd = { title ->
+                viewModel.addCustomChecklistItem(projectId, title) {
+                    addingStepProjectId = null
+                }
+            },
+            onDismiss = { addingStepProjectId = null }
+        )
+    }
+
+    deleteDocumentTarget?.let { doc ->
+        ConfirmActionDialog(
+            title = "Remove ${doc.fileName}?",
+            message = "This removes the attached document (${doc.id}) from this project.",
+            confirmLabel = "Delete",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deleteDocument(doc.id)
+                deleteDocumentTarget = null
+            },
+            onDismiss = { deleteDocumentTarget = null }
+        )
+    }
 }
 
 @Composable
-private fun CustomerProfileSummaryCard(
-    customer: com.example.data.local.CustomerEntity,
+private fun CustomerProfileCard(
+    customer: CustomerEntity,
     projectCount: Int,
     activeCapacityKw: Double,
     totalQuotedAmount: Double,
@@ -597,7 +573,7 @@ private fun CustomerProfileSummaryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -605,16 +581,12 @@ private fun CustomerProfileSummaryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IdPill(customer.id)
                     if (customer.isArchived) {
-                        StatusPill(
-                            label = "Archived",
-                            containerColor = StatusArchivedBg,
-                            contentColor = StatusArchivedText
-                        )
+                        StatusPill("Archived", StatusArchivedBg, StatusArchivedText)
                     }
                 }
                 Text(
@@ -624,73 +596,62 @@ private fun CustomerProfileSummaryCard(
                 )
             }
 
-            Text(text = customer.fullName, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = customer.fullName,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Phone,
-                    contentDescription = "Phone",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                val phones = buildString {
-                    append(customer.primaryPhone)
-                    if (customer.secondaryPhone.isNotBlank()) {
-                        append(" • Alt: ${customer.secondaryPhone}")
-                    }
-                }
-                Text(text = phones, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            if (customer.email.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Email,
-                        contentDescription = "Email",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        imageVector = Icons.Outlined.Phone,
+                        contentDescription = "Phone",
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text(text = customer.email, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            val fullAddress = listOf(customer.address, customer.city, customer.postalCode)
-                .filter { it.isNotBlank() }
-                .joinToString(", ")
-
-            if (fullAddress.isNotBlank()) {
-                Row(
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.LocationOn,
-                        contentDescription = "Address",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(text = fullAddress, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
-            if (customer.notes.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Text(
-                        text = customer.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp)
+                        text = customer.primaryPhone,
+                        style = MaterialTheme.typography.bodyMedium
                     )
+                }
+                val fullAddress = listOf(customer.address, customer.city, customer.postalCode)
+                    .filter { it.isNotBlank() }
+                    .joinToString(", ")
+                if (fullAddress.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = "Location address",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = fullAddress,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (customer.notes.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = customer.notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
             }
 
@@ -698,19 +659,19 @@ private fun CustomerProfileSummaryCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SummaryMiniStat(
+                ProfileMetric(
                     label = "Projects",
                     value = projectCount.toString(),
                     modifier = Modifier.weight(1f)
                 )
-                SummaryMiniStat(
+                ProfileMetric(
                     label = "Total Capacity",
                     value = Formatters.formatCapacityKw(activeCapacityKw),
                     modifier = Modifier.weight(1f)
                 )
-                SummaryMiniStat(
+                ProfileMetric(
                     label = "Quoted Value",
                     value = Formatters.formatCurrency(totalQuotedAmount, currencySymbol, currencyCode),
                     modifier = Modifier.weight(1.2f)
@@ -721,21 +682,19 @@ private fun CustomerProfileSummaryCard(
 }
 
 @Composable
-private fun SummaryMiniStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun ProfileMetric(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
             text = value,
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -743,31 +702,35 @@ private fun SummaryMiniStat(
 @Composable
 private fun ProjectCard(
     project: ProjectEntity,
-    stages: List<String>,
-    photos: List<ProjectPhoto>,
+    documents: List<ProjectDocument>,
+    availableStages: List<String>,
     currencySymbol: String,
     currencyCode: String,
     onMoveStage: () -> Unit,
-    onEdit: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickGalleryPhoto: () -> Unit,
-    onPreviewPhoto: (ProjectPhoto) -> Unit,
+    onEditProject: () -> Unit,
+    onAttachDocuments: () -> Unit,
+    onOpenDocument: (ProjectDocument) -> Unit,
+    onDeleteDocument: (ProjectDocument) -> Unit,
     onCreateQuote: () -> Unit
 ) {
     val status = runCatching { ProjectStatus.valueOf(project.status) }.getOrDefault(ProjectStatus.ACTIVE)
-    val stageIndex = stages.indexOfFirst { it.equals(project.currentStage, ignoreCase = true) }
-    val totalStages = stages.size.coerceAtLeast(1)
-    val progressFraction = if (stageIndex >= 0) {
-        (stageIndex + 1).toFloat() / totalStages.toFloat()
-    } else {
-        0f
+    val stageIndex = availableStages.indexOfFirst { it.equals(project.currentStage, ignoreCase = true) }
+    val progress = when {
+        status == ProjectStatus.COMPLETED -> 1f
+        availableStages.isEmpty() -> 0f
+        stageIndex >= 0 -> (stageIndex + 1).toFloat() / availableStages.size.toFloat()
+        else -> 0.15f
     }
 
-    SolarCard(modifier = Modifier.fillMaxWidth().testTag("project_card_${project.id}")) {
+    SolarCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("project_card_${project.id}")
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -781,52 +744,69 @@ private fun ProjectCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IdPill(project.id)
-                    Text(text = project.name, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = project.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                ProjectStatusBadge(status = status)
+                StatusPill(
+                    label = status.label,
+                    containerColor = when (status) {
+                        ProjectStatus.ACTIVE -> StatusActiveBg
+                        ProjectStatus.COMPLETED -> StatusCompletedBg
+                        ProjectStatus.ARCHIVED -> StatusArchivedBg
+                    },
+                    contentColor = when (status) {
+                        ProjectStatus.ACTIVE -> StatusActiveText
+                        ProjectStatus.COMPLETED -> StatusCompletedText
+                        ProjectStatus.ARCHIVED -> StatusArchivedText
+                    }
+                )
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = Formatters.formatCapacityKw(project.capacityKw),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = project.projectType,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = "Stage: ${project.currentStage}",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (stageIndex >= 0) {
                         Text(
-                            text = "Step ${stageIndex + 1} of $totalStages",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Step ${stageIndex + 1} of ${availableStages.size}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 LinearProgressIndicator(
-                    progress = { progressFraction },
+                    progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(RoundedCornerShape(4.dp)),
+                        .height(6.dp),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
@@ -840,60 +820,26 @@ private fun ProjectCard(
                 )
                 if (project.assignedPerson.isNotBlank()) {
                     Text(
-                        text = "Assigned: ${project.assignedPerson}",
+                        text = "Authorized Person: ${project.assignedPerson}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                if (project.quotationAmount > 0.0) {
                     Text(
-                        text = "Quotation: ${
-                            Formatters.formatCurrency(
-                                project.quotationAmount,
-                                currencySymbol,
-                                currencyCode
-                            )
-                        }",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        text = "Quotation: ${Formatters.formatCurrency(project.quotationAmount, currencySymbol, currencyCode)}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    project.expectedCompletionDate?.let { due ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CalendarToday,
-                                contentDescription = "Target date",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Target ${Formatters.formatDate(due)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
                 }
             }
 
             if (project.notes.isNotBlank()) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = project.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+                Text(
+                    text = project.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             Row(
@@ -908,36 +854,160 @@ private fun ProjectCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.SwapHoriz,
-                        contentDescription = "Update Stage",
+                        contentDescription = "Move Stage",
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Move Stage")
                 }
                 OutlinedButton(
-                    onClick = onEdit,
+                    onClick = onEditProject,
                     modifier = Modifier
-                        .weight(0.75f)
+                        .weight(1f)
                         .testTag("edit_project_button_${project.id}")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
                         contentDescription = "Edit Project",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Edit")
                 }
             }
 
-            ProjectPhotosSection(
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            ProjectDocumentsSection(
                 project = project,
-                photos = photos,
-                onTakePhoto = onTakePhoto,
-                onPickGalleryPhoto = onPickGalleryPhoto,
-                onPreviewPhoto = onPreviewPhoto,
+                documents = documents,
+                onAttachDocuments = onAttachDocuments,
+                onOpenDocument = onOpenDocument,
+                onDeleteDocument = onDeleteDocument,
                 onCreateQuote = onCreateQuote
             )
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StageProgressionDialog(
+    project: ProjectEntity,
+    availableStages: List<String>,
+    isSaving: Boolean,
+    errorMessage: String?,
+    onDismissError: () -> Unit,
+    onConfirm: (String, ProjectStatus, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedStage by remember(project) { mutableStateOf(project.currentStage) }
+    var selectedStatus by remember(project) {
+        mutableStateOf(
+            runCatching { ProjectStatus.valueOf(project.status) }.getOrDefault(ProjectStatus.ACTIVE)
+        )
+    }
+    var stageNote by remember { mutableStateOf("") }
+    var stageExpanded by remember { mutableStateOf(false) }
+    var statusExpanded by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text("Update Stage (${project.id})") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!errorMessage.isNullOrBlank()) {
+                    ErrorBanner(message = errorMessage, onDismiss = onDismissError)
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = stageExpanded,
+                    onExpandedChange = { stageExpanded = !stageExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedStage,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("New Stage") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = stageExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .testTag("stage_dialog_dropdown")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = stageExpanded,
+                        onDismissRequest = { stageExpanded = false }
+                    ) {
+                        availableStages.forEach { stage ->
+                            DropdownMenuItem(
+                                text = { Text(stage) },
+                                onClick = {
+                                    selectedStage = stage
+                                    if (stage.equals("Completed", ignoreCase = true)) {
+                                        selectedStatus = ProjectStatus.COMPLETED
+                                    }
+                                    stageExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = statusExpanded,
+                    onExpandedChange = { statusExpanded = !statusExpanded }
+                ) {
+                    OutlinedTextField(
+                        value = selectedStatus.label,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Project Status") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = statusExpanded) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .testTag("stage_dialog_status_dropdown")
+                    )
+                    ExposedDropdownMenu(
+                        expanded = statusExpanded,
+                        onDismissRequest = { statusExpanded = false }
+                    ) {
+                        ProjectStatus.entries.forEach { status ->
+                            DropdownMenuItem(
+                                text = { Text(status.label) },
+                                onClick = {
+                                    selectedStatus = status
+                                    statusExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = stageNote,
+                    onValueChange = { stageNote = it },
+                    label = { Text("Transition Note (Optional)") },
+                    minLines = 2,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stage_dialog_note_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedStage, selectedStatus, stageNote) },
+                enabled = !isSaving,
+                modifier = Modifier.testTag("stage_dialog_confirm_button")
+            ) {
+                Text(if (isSaving) "Saving..." else "Update Stage")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
+        }
+    )
 }

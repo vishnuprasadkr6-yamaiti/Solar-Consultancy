@@ -114,6 +114,31 @@ data class ProjectPhoto(
 )
 
 @Entity(
+    tableName = "project_documents",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProjectEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["projectId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["projectId"]),
+        Index(value = ["addedAt"])
+    ]
+)
+data class ProjectDocument(
+    @PrimaryKey val id: String, // DOC-00001
+    val projectId: String,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val localUri: String, // Local FileProvider URI string only (never BLOBs)
+    val addedAt: Long
+)
+
+@Entity(
     tableName = "activity_log",
     indices = [
         Index(value = ["entityType", "entityId"]),
@@ -122,7 +147,7 @@ data class ProjectPhoto(
 )
 data class ActivityLogEntity(
     @PrimaryKey val id: String, // ACT-00001
-    val entityType: String, // CUSTOMER, PROJECT, CHECKLIST, PHOTO, QUOTE, SETTINGS
+    val entityType: String, // CUSTOMER, PROJECT, CHECKLIST, DOCUMENT, PHOTO, QUOTE, SETTINGS
     val entityId: String,
     val customerId: String? = null,
     val description: String,
@@ -131,7 +156,7 @@ data class ActivityLogEntity(
 
 @Entity(tableName = "sequence_counters")
 data class SequenceCounterEntity(
-    @PrimaryKey val prefix: String, // CUS, PRJ, CHK, PHO, ACT
+    @PrimaryKey val prefix: String, // CUS, PRJ, CHK, DOC, PHO, ACT
     val nextValue: Int
 )
 

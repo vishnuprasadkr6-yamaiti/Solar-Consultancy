@@ -140,6 +140,35 @@ interface ProjectPhotoDao {
 }
 
 @Dao
+interface ProjectDocumentDao {
+    @Query(
+        "SELECT d.* FROM project_documents d " +
+            "INNER JOIN projects p ON p.id = d.projectId " +
+            "WHERE p.customerId = :customerId " +
+            "ORDER BY d.addedAt DESC"
+    )
+    fun observeDocumentsForCustomer(customerId: String): Flow<List<ProjectDocument>>
+
+    @Query("SELECT * FROM project_documents WHERE projectId = :projectId ORDER BY addedAt DESC")
+    fun observeDocumentsForProject(projectId: String): Flow<List<ProjectDocument>>
+
+    @Query("SELECT * FROM project_documents WHERE id = :documentId")
+    suspend fun getDocumentById(documentId: String): ProjectDocument?
+
+    @Query("SELECT COUNT(*) FROM project_documents")
+    suspend fun countDocuments(): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDocuments(documents: List<ProjectDocument>)
+
+    @Query("DELETE FROM project_documents WHERE id = :documentId")
+    suspend fun deleteDocumentById(documentId: String)
+
+    @Query("DELETE FROM project_documents")
+    suspend fun deleteAllDocuments()
+}
+
+@Dao
 interface ActivityLogDao {
     @Query("SELECT * FROM activity_log ORDER BY timestamp DESC LIMIT :limit")
     fun observeRecentActivity(limit: Int = 50): Flow<List<ActivityLogEntity>>

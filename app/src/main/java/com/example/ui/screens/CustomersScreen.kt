@@ -255,7 +255,7 @@ fun CustomersScreen(
                                     "No matching customers"
                                 },
                                 description = if (state.searchQuery.isBlank()) {
-                                    "Create a customer record and add a project to track checklists, site photos, and offline PDF quotes."
+                                    "Create a customer record and add a project to track checklists, project documents, and offline PDF quotes."
                                 } else {
                                     "Try clearing your search or switching between Active, Archived, and All filters."
                                 },
@@ -458,7 +458,8 @@ private fun CustomerListCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (customer.city.isNotBlank()) {
+                val displayAddress = customer.address.ifBlank { customer.city }
+                if (displayAddress.isNotBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -471,7 +472,7 @@ private fun CustomerListCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = customer.city,
+                            text = displayAddress,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

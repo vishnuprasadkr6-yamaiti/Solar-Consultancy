@@ -104,6 +104,7 @@ class CustomersViewModel(private val repository: SolarRepository) : ViewModel() 
                     c.id.lowercase().contains(trimmedQuery) ||
                     c.primaryPhone.lowercase().contains(trimmedQuery) ||
                     c.secondaryPhone.lowercase().contains(trimmedQuery) ||
+                    c.address.lowercase().contains(trimmedQuery) ||
                     c.city.lowercase().contains(trimmedQuery)
             }
         }

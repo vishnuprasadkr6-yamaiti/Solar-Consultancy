@@ -86,8 +86,8 @@ class ExampleRobolectricTest {
             CustomerInput(
                 fullName = "Aarav Menon",
                 primaryPhone = "9876543210",
-                email = "aarav@example.com",
-                city = "Kochi"
+                address = "Kakkanad, Kochi",
+                notes = "3-phase residential connection"
             )
         ).getOrThrow()
         assertEquals("CUS-00001", customer.id)
@@ -97,10 +97,11 @@ class ExampleRobolectricTest {
             CustomerInput(
                 fullName = "Aarav K. Menon",
                 primaryPhone = "9876543210",
-                city = "Ernakulam"
+                address = "MG Road, Ernakulam",
+                notes = "Updated address"
             )
         ).getOrThrow()
-        assertEquals("Ernakulam", updatedCustomer.city)
+        assertEquals("MG Road, Ernakulam", updatedCustomer.address)
 
         val prj1 = repository.createProject(
             ProjectInput(
@@ -109,11 +110,13 @@ class ExampleRobolectricTest {
                 capacityKw = 5.0,
                 projectType = "Residential Rooftop",
                 installationLocation = "Kakkanad, Kochi",
+                assignedPerson = "Rahul Nair",
                 currentStage = "Work Order Signing",
                 quotationAmount = 325000.0
             )
         ).getOrThrow()
         assertEquals("PRJ-00001", prj1.id)
+        assertEquals("Rahul Nair", prj1.assignedPerson)
 
         val prj2 = repository.createProject(
             ProjectInput(
@@ -190,10 +193,14 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `local photo attachment persists URI string and PDF quote generates offline`() = runTest {
+    fun `multi-file document attachment persists FileProvider URIs and PDF quote records offline`() = runTest {
         repository.ensureDefaultSettings()
         val customer = repository.createCustomer(
-            CustomerInput(fullName = "Rohan Varma", primaryPhone = "9447112233", city = "Kozhikode")
+            CustomerInput(
+                fullName = "Rohan Varma",
+                primaryPhone = "9447112233",
+                address = "Beach Road, Kozhikode"
+            )
         ).getOrThrow()
         val project = repository.createProject(
             ProjectInput(
@@ -202,20 +209,36 @@ class ExampleRobolectricTest {
                 capacityKw = 8.0,
                 projectType = "Hybrid + Battery",
                 installationLocation = "Beach Road, Kozhikode",
+                assignedPerson = "Suresh Babu",
                 currentStage = "Work Order Signing",
                 quotationAmount = 480000.0
             )
         ).getOrThrow()
 
-        val (photoFile, photoUri) = repository.createPhotoOutputUri(project.id)
-        photoFile.writeBytes(byteArrayOf(1, 2, 3, 4))
-        assertTrue(photoUri.toString().startsWith("content://${context.packageName}.fileprovider/project_photos/${project.id}/"))
+        val sourcePdf = java.io.File(context.cacheDir, "kseb_bill.pdf").apply {
+            writeBytes("%PDF-1.4 sample".toByteArray())
+        }
+        val sourceDocx = java.io.File(context.cacheDir, "agreement_draft.docx").apply {
+            writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
+        }
 
-        val savedPhoto = repository.saveProjectPhoto(project.id, photoFile, photoUri).getOrThrow()
-        assertEquals(photoUri.toString(), savedPhoto.localUri)
+        val savedDocs = repository.savePickedDocuments(
+            project.id,
+            listOf(android.net.Uri.fromFile(sourcePdf), android.net.Uri.fromFile(sourceDocx))
+        ).getOrThrow()
+        assertEquals(2, savedDocs.size)
+        assertEquals("kseb_bill.pdf", savedDocs[0].fileName)
+        assertEquals("application/pdf", savedDocs[0].mimeType)
+        assertEquals("agreement_draft.docx", savedDocs[1].fileName)
+        assertEquals(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            savedDocs[1].mimeType
+        )
+        assertTrue(savedDocs[0].localUri.startsWith("content://${context.packageName}.fileprovider/project_documents/${project.id}/"))
 
-        val attachedPhotos = repository.observeProjectPhotos(project.id).first()
-        assertEquals(1, attachedPhotos.size)
+        val attachedDocs = repository.observeProjectDocuments(project.id).first()
+        assertEquals(2, attachedDocs.size)
+        assertEquals(2, repository.getDatabaseStats().documentCount)
 
         val quoteInput = QuoteInputData(
             systemPrice = 450000.0,
@@ -240,9 +263,13 @@ class ExampleRobolectricTest {
         val activities = repository.observeCustomerActivity(customer.id).first()
         assertTrue(activities.any { it.entityType == "QUOTE" && it.description.contains("480000") })
 
-        assertTrue(repository.deleteProjectPhoto(savedPhoto.id).isSuccess)
-        assertFalse(photoFile.exists())
-        assertTrue(repository.observeProjectPhotos(project.id).first().isEmpty())
+        val storedFileName = android.net.Uri.parse(savedDocs[0].localUri).lastPathSegment!!
+        val storedFile = java.io.File(context.filesDir, "project_documents/${project.id}/$storedFileName")
+        assertTrue(storedFile.exists())
+
+        assertTrue(repository.deleteProjectDocument(savedDocs[0].id).isSuccess)
+        assertFalse(storedFile.exists())
+        assertEquals(1, repository.observeProjectDocuments(project.id).first().size)
     }
 
     @Test

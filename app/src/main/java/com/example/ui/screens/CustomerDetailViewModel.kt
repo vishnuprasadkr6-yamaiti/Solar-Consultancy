@@ -6,8 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.CustomerEntity
 import com.example.data.local.ProjectChecklist
+import com.example.data.local.ProjectDocument
 import com.example.data.local.ProjectEntity
-import com.example.data.local.ProjectPhoto
 import com.example.data.model.DefaultStages
 import com.example.data.model.ProjectStatus
 import com.example.data.repository.CustomerInput
@@ -20,14 +20,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.File
 
 data class CustomerDetailUiState(
     val isLoading: Boolean = true,
     val customer: CustomerEntity? = null,
     val projects: List<ProjectEntity> = emptyList(),
     val checklistsByProject: Map<String, List<ProjectChecklist>> = emptyMap(),
-    val photosByProject: Map<String, List<ProjectPhoto>> = emptyMap(),
+    val documentsByProject: Map<String, List<ProjectDocument>> = emptyMap(),
     val activities: List<ActivityLogEntity> = emptyList(),
     val availableStages: List<String> = DefaultStages.STAGES,
     val currencySymbol: String = "₹",
@@ -56,7 +55,7 @@ class CustomerDetailViewModel(
         val customer: CustomerEntity?,
         val projects: List<ProjectEntity>,
         val checklists: List<ProjectChecklist>,
-        val photos: List<ProjectPhoto>
+        val documents: List<ProjectDocument>
     )
 
     init {
@@ -69,13 +68,13 @@ class CustomerDetailViewModel(
         repository.observeCustomer(customerId),
         repository.observeCustomerProjects(customerId),
         repository.observeCustomerChecklists(customerId),
-        repository.observeCustomerPhotos(customerId)
-    ) { customer, projects, checklists, photos ->
+        repository.observeCustomerDocuments(customerId)
+    ) { customer, projects, checklists, documents ->
         CustomerCoreBundle(
             customer = customer,
             projects = projects,
             checklists = checklists,
-            photos = photos
+            documents = documents
         )
     }
 
@@ -92,7 +91,7 @@ class CustomerDetailViewModel(
             customer = core.customer,
             projects = core.projects,
             checklistsByProject = core.checklists.groupBy { it.projectId },
-            photosByProject = core.photos.groupBy { it.projectId },
+            documentsByProject = core.documents.groupBy { it.projectId },
             activities = activities,
             availableStages = stages,
             currencySymbol = settings.currencySymbol,
@@ -272,53 +271,40 @@ class CustomerDetailViewModel(
         }
     }
 
-    fun createPhotoCaptureTarget(projectId: String): Pair<File, Uri> {
-        return repository.createPhotoOutputUri(projectId)
-    }
-
-    fun onPhotoCaptured(projectId: String, localFile: File, localUri: Uri, caption: String = "") {
+    fun onDocumentsPicked(projectId: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
-            repository.saveProjectPhoto(projectId, localFile, localUri, caption).fold(
-                onSuccess = {
+            transientState.update { it.copy(isSaving = true) }
+            repository.savePickedDocuments(projectId, uris).fold(
+                onSuccess = { saved ->
                     transientState.update {
-                        it.copy(snackbarMessage = "Site photo saved locally & attached.")
+                        it.copy(
+                            isSaving = false,
+                            snackbarMessage = "${saved.size} document(s) attached to $projectId."
+                        )
                     }
                 },
                 onFailure = { err ->
                     transientState.update {
-                        it.copy(snackbarMessage = err.message ?: "Failed to attach photo.")
+                        it.copy(
+                            isSaving = false,
+                            snackbarMessage = err.message ?: "Failed to attach selected documents."
+                        )
                     }
                 }
             )
         }
     }
 
-    fun onGalleryPhotoPicked(projectId: String, sourceUri: Uri) {
+    fun deleteDocument(documentId: String) {
         viewModelScope.launch {
-            repository.savePickedGalleryPhoto(projectId, sourceUri).fold(
+            repository.deleteProjectDocument(documentId).fold(
                 onSuccess = {
-                    transientState.update {
-                        it.copy(snackbarMessage = "Gallery photo saved locally & attached.")
-                    }
+                    transientState.update { it.copy(snackbarMessage = "Document removed.") }
                 },
                 onFailure = { err ->
                     transientState.update {
-                        it.copy(snackbarMessage = err.message ?: "Failed to attach gallery photo.")
-                    }
-                }
-            )
-        }
-    }
-
-    fun deletePhoto(photoId: String) {
-        viewModelScope.launch {
-            repository.deleteProjectPhoto(photoId).fold(
-                onSuccess = {
-                    transientState.update { it.copy(snackbarMessage = "Site photo deleted.") }
-                },
-                onFailure = { err ->
-                    transientState.update {
-                        it.copy(snackbarMessage = err.message ?: "Unable to delete photo.")
+                        it.copy(snackbarMessage = err.message ?: "Unable to delete document.")
                     }
                 }
             )

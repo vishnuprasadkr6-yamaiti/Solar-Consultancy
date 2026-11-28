@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -22,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -42,12 +47,17 @@ fun CustomerFormDialog(
 ) {
     var fullName by remember(initialCustomer) { mutableStateOf(initialCustomer?.fullName ?: "") }
     var primaryPhone by remember(initialCustomer) { mutableStateOf(initialCustomer?.primaryPhone ?: "") }
-    var secondaryPhone by remember(initialCustomer) { mutableStateOf(initialCustomer?.secondaryPhone ?: "") }
-    var email by remember(initialCustomer) { mutableStateOf(initialCustomer?.email ?: "") }
-    var address by remember(initialCustomer) { mutableStateOf(initialCustomer?.address ?: "") }
-    var city by remember(initialCustomer) { mutableStateOf(initialCustomer?.city ?: "") }
-    var postalCode by remember(initialCustomer) { mutableStateOf(initialCustomer?.postalCode ?: "") }
+    var address by remember(initialCustomer) {
+        mutableStateOf(
+            initialCustomer?.let {
+                listOf(it.address, it.city, it.postalCode)
+                    .filter { part -> part.isNotBlank() }
+                    .joinToString(", ")
+            } ?: ""
+        )
+    }
     var notes by remember(initialCustomer) { mutableStateOf(initialCustomer?.notes ?: "") }
+    val clipboardManager = LocalClipboardManager.current
 
     Dialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -56,7 +66,7 @@ fun CustomerFormDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp),
+                .padding(horizontal = 16.dp, vertical = 20.dp),
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface
         ) {
@@ -66,13 +76,13 @@ fun CustomerFormDialog(
                     .padding(20.dp)
             ) {
                 Text(
-                    text = if (initialCustomer == null) "Add New Customer" else "Edit ${initialCustomer.id}",
+                    text = if (initialCustomer == null) "Add Customer" else "Edit ${initialCustomer.id}",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Customer ID is generated permanently once saved.",
+                    text = "Saved directly to local SQLite database on this device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -88,7 +98,7 @@ fun CustomerFormDialog(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedTextField(
                         value = fullName,
@@ -100,71 +110,45 @@ fun CustomerFormDialog(
                             .fillMaxWidth()
                             .testTag("customer_name_input")
                     )
+
                     OutlinedTextField(
                         value = primaryPhone,
                         onValueChange = { primaryPhone = it },
-                        label = { Text("Primary Phone Number *") },
+                        label = { Text("Phone Number *") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("customer_phone_input")
                     )
-                    OutlinedTextField(
-                        value = secondaryPhone,
-                        onValueChange = { secondaryPhone = it },
-                        label = { Text("Secondary Phone Number") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("customer_secondary_phone_input")
-                    )
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Email Address") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("customer_email_input")
-                    )
+
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
-                        label = { Text("Street Address") },
-                        maxLines = 2,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        label = { Text("Location Address") },
+                        minLines = 2,
+                        maxLines = 3,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.getText()?.text?.trim()?.takeIf { it.isNotEmpty() }?.let { pasted ->
+                                        address = pasted
+                                    }
+                                },
+                                modifier = Modifier.testTag("customer_paste_address_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentPaste,
+                                    contentDescription = "Paste address"
+                                )
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("customer_address_input")
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = city,
-                            onValueChange = { city = it },
-                            label = { Text("City / Location") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .testTag("customer_city_input")
-                        )
-                        OutlinedTextField(
-                            value = postalCode,
-                            onValueChange = { postalCode = it },
-                            label = { Text("Postal Code") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("customer_postal_input")
-                        )
-                    }
+
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
@@ -199,11 +183,7 @@ fun CustomerFormDialog(
                                 CustomerInput(
                                     fullName = fullName,
                                     primaryPhone = primaryPhone,
-                                    secondaryPhone = secondaryPhone,
-                                    email = email,
                                     address = address,
-                                    city = city,
-                                    postalCode = postalCode,
                                     notes = notes
                                 )
                             )

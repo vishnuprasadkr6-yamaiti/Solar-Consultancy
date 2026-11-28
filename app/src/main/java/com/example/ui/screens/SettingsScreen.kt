@@ -382,7 +382,7 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Text(
-                                            text = "${state.dbStats.customerCount} customers • ${state.dbStats.projectCount} projects • ${state.dbStats.checklistCount} checklist items • ${state.dbStats.photoCount} photos • ${state.dbStats.activityCount} activity logs",
+                                            text = "${state.dbStats.customerCount} customers • ${state.dbStats.projectCount} projects • ${state.dbStats.checklistCount} checklist items • ${state.dbStats.documentCount} documents • ${state.dbStats.activityCount} activity logs",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
