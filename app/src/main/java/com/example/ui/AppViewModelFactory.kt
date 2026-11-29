@@ -7,6 +7,7 @@ import com.example.ui.screens.CreateQuoteViewModel
 import com.example.ui.screens.CustomerDetailViewModel
 import com.example.ui.screens.CustomersViewModel
 import com.example.ui.screens.DashboardViewModel
+import com.example.ui.screens.FollowUpsViewModel
 import com.example.ui.screens.SettingsViewModel
 
 class AppViewModelFactory(
@@ -21,6 +22,8 @@ class AppViewModelFactory(
                 DashboardViewModel(repository) as T
             modelClass.isAssignableFrom(CustomersViewModel::class.java) ->
                 CustomersViewModel(repository) as T
+            modelClass.isAssignableFrom(FollowUpsViewModel::class.java) ->
+                FollowUpsViewModel(repository) as T
             modelClass.isAssignableFrom(CustomerDetailViewModel::class.java) ->
                 CustomerDetailViewModel(
                     customerId = requireNotNull(customerId) { "customerId required for CustomerDetailViewModel" },

@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Settings
@@ -59,12 +61,15 @@ import com.example.ui.screens.CustomersScreen
 import com.example.ui.screens.CustomersViewModel
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DashboardViewModel
+import com.example.ui.screens.FollowUpsScreen
+import com.example.ui.screens.FollowUpsViewModel
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SettingsViewModel
 
 object NavRoutes {
     const val DASHBOARD = "dashboard"
     const val CUSTOMERS = "customers"
+    const val FOLLOW_UPS = "follow_ups"
     const val CUSTOMER_DETAIL = "customer_detail/{customerId}"
     const val CREATE_QUOTE = "create_quote/{projectId}"
     const val SETTINGS = "settings"
@@ -93,6 +98,13 @@ enum class TopLevelDestination(
         wideLabel = "Customers",
         selectedIcon = Icons.Filled.People,
         unselectedIcon = Icons.Outlined.People
+    ),
+    FOLLOW_UPS(
+        route = NavRoutes.FOLLOW_UPS,
+        compactLabel = "Follow-ups",
+        wideLabel = "Follow-ups",
+        selectedIcon = Icons.Filled.Call,
+        unselectedIcon = Icons.Outlined.Call
     ),
     SETTINGS(
         route = NavRoutes.SETTINGS,
@@ -267,6 +279,18 @@ fun SolarDeskApp(
                                 factory = AppViewModelFactory(repository)
                             )
                             CustomersScreen(
+                                viewModel = vm,
+                                onOpenCustomer = { customerId ->
+                                    navController.navigate(NavRoutes.customerDetail(customerId))
+                                }
+                            )
+                        }
+
+                        composable(NavRoutes.FOLLOW_UPS) {
+                            val vm: FollowUpsViewModel = viewModel(
+                                factory = AppViewModelFactory(repository)
+                            )
+                            FollowUpsScreen(
                                 viewModel = vm,
                                 onOpenCustomer = { customerId ->
                                     navController.navigate(NavRoutes.customerDetail(customerId))

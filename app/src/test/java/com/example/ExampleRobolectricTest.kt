@@ -422,4 +422,73 @@ class ExampleRobolectricTest {
         assertEquals("5 kW", Formatters.formatCapacityKw(5.0))
         assertEquals("3.5 kW", Formatters.formatCapacityKw(3.5))
     }
+
+    @Test
+    fun `follow-ups view model lists active customers with name place phone and supports search`() = runTest {
+        repository.ensureDefaultSettings()
+        val c1 = repository.createCustomer(
+            CustomerInput(
+                fullName = "Karthik Das",
+                primaryPhone = "9847001122",
+                address = "Edappally, Kochi"
+            )
+        ).getOrThrow()
+        val c2 = repository.createCustomer(
+            CustomerInput(
+                fullName = "Lakshmi Menon",
+                primaryPhone = "9447003344",
+                address = "Palayam, Kozhikode"
+            )
+        ).getOrThrow()
+        repository.setCustomerArchived(c2.id, true).getOrThrow()
+
+        val store = androidx.lifecycle.ViewModelStore()
+        try {
+            val vm = androidx.lifecycle.ViewModelProvider(
+                store,
+                com.example.ui.AppViewModelFactory(repository)
+            )[com.example.ui.screens.FollowUpsViewModel::class.java]
+            assertTrue(vm.uiState.value.isLoading)
+
+            val customers = repository.allCustomers.first()
+            val projects = repository.allProjects.first()
+
+            val activeOnly = com.example.ui.screens.FollowUpsViewModel.computeUiState(
+                customers = customers,
+                projects = projects,
+                filter = com.example.ui.screens.FollowUpFilter.ACTIVE
+            )
+            assertEquals(1, activeOnly.items.size)
+            assertEquals("Karthik Das", activeOnly.items[0].customer.fullName)
+            assertEquals("Edappally, Kochi", activeOnly.items[0].place)
+            assertEquals("9847001122", activeOnly.items[0].customer.primaryPhone)
+
+            val allCustomersState = com.example.ui.screens.FollowUpsViewModel.computeUiState(
+                customers = customers,
+                projects = projects,
+                filter = com.example.ui.screens.FollowUpFilter.ALL
+            )
+            assertEquals(2, allCustomersState.items.size)
+
+            val searchedByPlace = com.example.ui.screens.FollowUpsViewModel.computeUiState(
+                customers = customers,
+                projects = projects,
+                searchQuery = "Kozhikode",
+                filter = com.example.ui.screens.FollowUpFilter.ALL
+            )
+            assertEquals(1, searchedByPlace.items.size)
+            assertEquals(c2.id, searchedByPlace.items[0].customer.id)
+
+            val searchedByPhone = com.example.ui.screens.FollowUpsViewModel.computeUiState(
+                customers = customers,
+                projects = projects,
+                searchQuery = "9847001122",
+                filter = com.example.ui.screens.FollowUpFilter.ACTIVE
+            )
+            assertEquals(1, searchedByPhone.items.size)
+            assertEquals(c1.id, searchedByPhone.items[0].customer.id)
+        } finally {
+            store.clear()
+        }
+    }
 }
