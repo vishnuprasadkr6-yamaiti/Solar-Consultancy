@@ -23,6 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -42,6 +44,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,11 +60,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorBanner
-import com.example.ui.components.IdPill
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SolarCard
+import com.example.util.ExtraWorkItem
 import com.example.util.Formatters
 import com.example.util.QuoteInputData
+
+private data class ExtraWorkDraft(
+    val id: Int,
+    val description: String = "",
+    val amountText: String = ""
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,7 +83,10 @@ fun CreateQuoteScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var systemPriceText by remember(state.project) {
+    var consumerNumberText by remember(state.project?.id) {
+        mutableStateOf(state.project?.consumerNumber ?: "")
+    }
+    var systemPriceText by remember(state.project?.id) {
         mutableStateOf(
             state.project?.quotationAmount?.takeIf { it > 0 }?.toLong()?.toString() ?: ""
         )
@@ -85,39 +98,45 @@ fun CreateQuoteScreen(
     var structureCostText by remember { mutableStateOf("0") }
     var additionalCableText by remember { mutableStateOf("0") }
 
+    var nextExtraWorkId by remember { mutableIntStateOf(2) }
+    val extraWorkDrafts = remember {
+        mutableStateListOf(ExtraWorkDraft(id = 1))
+    }
+
     var deliveryPeriod by remember { mutableStateOf("7–10 Days") }
     var installationPeriod by remember { mutableStateOf("3–5 Days") }
     var netMeterPeriod by remember { mutableStateOf("15–30 Days") }
     var quoteNotes by remember { mutableStateOf("") }
     var updateProjectQuotation by remember { mutableStateOf(true) }
 
-    val parsedQuote = remember(
-        systemPriceText,
-        ksebFeasibilityText,
-        ksebPlantRegText,
-        ksebAgreementText,
-        ksebLtMeterText,
-        structureCostText,
-        additionalCableText,
-        deliveryPeriod,
-        installationPeriod,
-        netMeterPeriod,
-        quoteNotes
-    ) {
-        QuoteInputData(
-            systemPrice = systemPriceText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            ksebFeasibilityFee = ksebFeasibilityText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            ksebPlantRegistrationFee = ksebPlantRegText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            ksebAgreementFee = ksebAgreementText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            ksebLtMeterFee = ksebLtMeterText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            structureCost = structureCostText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            additionalCableCost = additionalCableText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-            deliveryPeriod = deliveryPeriod.trim(),
-            installationPeriod = installationPeriod.trim(),
-            netMeterPeriod = netMeterPeriod.trim(),
-            notes = quoteNotes.trim()
-        )
+    val parsedExtraWorks = extraWorkDrafts.mapNotNull { draft ->
+        val amount = draft.amountText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+        val desc = draft.description.trim()
+        if (desc.isEmpty() && amount <= 0.0) {
+            null
+        } else {
+            ExtraWorkItem(
+                description = desc.ifEmpty { "Extra Work" },
+                amount = amount
+            )
+        }
     }
+
+    val parsedQuote = QuoteInputData(
+        systemPrice = systemPriceText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        ksebFeasibilityFee = ksebFeasibilityText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        ksebPlantRegistrationFee = ksebPlantRegText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        ksebAgreementFee = ksebAgreementText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        ksebLtMeterFee = ksebLtMeterText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        structureCost = structureCostText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        additionalCableCost = additionalCableText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+        extraWorks = parsedExtraWorks,
+        consumerNumber = consumerNumberText.trim(),
+        deliveryPeriod = deliveryPeriod.trim(),
+        installationPeriod = installationPeriod.trim(),
+        netMeterPeriod = netMeterPeriod.trim(),
+        notes = quoteNotes.trim()
+    )
 
     LaunchedEffect(state.generatedResult) {
         val generated = state.generatedResult ?: return@LaunchedEffect
@@ -127,6 +146,9 @@ fun CreateQuoteScreen(
             append("Solar Quotation for ${customer?.fullName ?: ""}")
             if (project != null) {
                 append(" (${project.name} - ${Formatters.formatCapacityKw(project.capacityKw)})")
+            }
+            if (consumerNumberText.isNotBlank()) {
+                append("\nConsumer No: ${consumerNumberText.trim()}")
             }
             append("\nTotal: ${Formatters.formatCurrency(generated.grandTotal, "₹", "INR")}")
         }
@@ -149,7 +171,7 @@ fun CreateQuoteScreen(
                         )
                         state.project?.let {
                             Text(
-                                text = "${it.id} • ${it.name}",
+                                text = it.name,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -222,22 +244,27 @@ fun CreateQuoteScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    IdPill(project.id)
-                                    Text(
-                                        text = customer.fullName,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                }
+                                Text(
+                                    text = customer.fullName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                                 Text(
                                     text = "${project.name} • ${Formatters.formatCapacityKw(project.capacityKw)} • ${project.installationLocation}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = consumerNumberText,
+                                    onValueChange = { consumerNumberText = it },
+                                    label = { Text("Consumer Number") },
+                                    placeholder = { Text("Enter KSEB Consumer No. (updates project)") },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("quote_consumer_number_input")
                                 )
                             }
                         }
@@ -253,7 +280,7 @@ fun CreateQuoteScreen(
                     // System & Hardware Costs
                     SectionHeader(
                         title = "Pricing Breakdown (INR ₹)",
-                        subtitle = "Enter system, KSEB, structure, and cable amounts"
+                        subtitle = "Enter system, KSEB, structure, cable, and extra work items"
                     )
 
                     SolarCard {
@@ -343,6 +370,82 @@ fun CreateQuoteScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Extra Works (₹)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        extraWorkDrafts.add(ExtraWorkDraft(id = nextExtraWorkId++))
+                                    },
+                                    modifier = Modifier.testTag("add_extra_work_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Add,
+                                        contentDescription = "Add Extra Work",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Add Line Item")
+                                }
+                            }
+
+                            extraWorkDrafts.forEachIndexed { idx, draft ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = draft.description,
+                                        onValueChange = { next ->
+                                            extraWorkDrafts[idx] = draft.copy(description = next)
+                                        },
+                                        label = { Text("Work Description") },
+                                        placeholder = { Text("e.g., Earthing / Canopy") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                        modifier = Modifier
+                                            .weight(1.35f)
+                                            .testTag("extra_work_desc_${draft.id}")
+                                    )
+                                    NumericRupeeField(
+                                        value = draft.amountText,
+                                        onValueChange = { next ->
+                                            extraWorkDrafts[idx] = draft.copy(amountText = next)
+                                        },
+                                        label = "Amount (₹)",
+                                        tag = "extra_work_amount_${draft.id}",
+                                        modifier = Modifier.weight(0.95f)
+                                    )
+                                    if (extraWorkDrafts.size > 1 || draft.description.isNotBlank() || draft.amountText.isNotBlank()) {
+                                        IconButton(
+                                            onClick = {
+                                                if (extraWorkDrafts.size > 1) {
+                                                    extraWorkDrafts.removeAt(idx)
+                                                } else {
+                                                    extraWorkDrafts[0] = ExtraWorkDraft(id = draft.id)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("remove_extra_work_${draft.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Remove Extra Work",
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -424,6 +527,18 @@ fun CreateQuoteScreen(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
+                            if (parsedQuote.totalExtraWorks > 0.0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Extra Works Subtotal", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = Formatters.formatCurrency(parsedQuote.totalExtraWorks, "₹", "INR"),
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -448,7 +563,7 @@ fun CreateQuoteScreen(
                                     onCheckedChange = { updateProjectQuotation = it }
                                 )
                                 Text(
-                                    text = "Update project quotation amount with this total",
+                                    text = "Update project quotation & consumer number",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -441,7 +441,7 @@ private fun ChecklistCompletionKpiCard(
             )
             Text(
                 text = if (totalProjects == 0) {
-                    "Create a project to start tracking the 12 solar execution checklist steps."
+                    "Create a project to start tracking the 32 solar installation checklist steps."
                 } else {
                     "$completedProjects of $totalProjects active/commissioned projects have 100% checklist completion."
                 },

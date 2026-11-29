@@ -5,11 +5,13 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesStore
+import com.example.data.model.DefaultChecklist
 import com.example.data.model.DefaultStages
 import com.example.data.model.ProjectStatus
 import com.example.data.repository.CustomerInput
 import com.example.data.repository.ProjectInput
 import com.example.data.repository.SolarRepository
+import com.example.util.ExtraWorkItem
 import com.example.util.Formatters
 import com.example.util.QuoteInputData
 import kotlinx.coroutines.flow.first
@@ -25,7 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
     private lateinit var context: Context
@@ -75,6 +77,7 @@ class ExampleRobolectricTest {
 
         repository.ensureDefaultSettings()
         val settings = repository.getSettingsSnapshot()
+        assertEquals("Solar Consultations", settings.businessName)
         assertEquals(expectedStages, DefaultStages.decodeStages(settings.stagesEncoded))
     }
 
@@ -152,7 +155,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `project checklists seed 12 steps toggle completion and report dashboard KPI summary`() = runTest {
+    fun `project checklists seed 32 steps toggle completion and report dashboard KPI summary`() = runTest {
         repository.ensureDefaultSettings()
         val customer = repository.createCustomer(
             CustomerInput(fullName = "Meera Nair", primaryPhone = "9847012345")
@@ -165,17 +168,24 @@ class ExampleRobolectricTest {
                 capacityKw = 3.0,
                 projectType = "Residential Rooftop",
                 installationLocation = "Thrissur",
+                consumerNumber = "115500223344",
                 currentStage = "Work Order Signing",
                 quotationAmount = 210000.0
             )
         ).getOrThrow()
+        assertEquals("115500223344", prj.consumerNumber)
 
         val checklist = repository.observeCustomerChecklists(customer.id).first()
-        assertEquals(12, checklist.size)
+        assertEquals(32, checklist.size)
+        assertEquals("Survey", checklist.first().title)
+        assertEquals("SLD", checklist[23].title)
+        assertEquals("Customer Sign", checklist[24].title)
+        assertEquals("Subsidy", checklist.last().title)
+        assertEquals(DefaultChecklist.STEPS, checklist.map { it.title })
 
         var summary = repository.checklistCompletionSummary.first()
         assertEquals(1, summary.size)
-        assertEquals(12, summary.first().totalItems)
+        assertEquals(32, summary.first().totalItems)
         assertEquals(0, summary.first().completedItems)
 
         checklist.forEach { item ->
@@ -183,17 +193,17 @@ class ExampleRobolectricTest {
         }
 
         summary = repository.checklistCompletionSummary.first()
-        assertEquals(12, summary.first().completedItems)
+        assertEquals(32, summary.first().completedItems)
 
         val customAdded = repository.addCustomChecklistItem(prj.id, "Warranty Card Handover")
         assertTrue(customAdded.isSuccess)
         summary = repository.checklistCompletionSummary.first()
-        assertEquals(13, summary.first().totalItems)
-        assertEquals(12, summary.first().completedItems)
+        assertEquals(33, summary.first().totalItems)
+        assertEquals(32, summary.first().completedItems)
     }
 
     @Test
-    fun `multi-file document attachment persists FileProvider URIs and PDF quote records offline`() = runTest {
+    fun `multi-file document attachment persists FileProvider URIs and quote updates consumer number and extra works`() = runTest {
         repository.ensureDefaultSettings()
         val customer = repository.createCustomer(
             CustomerInput(
@@ -209,6 +219,7 @@ class ExampleRobolectricTest {
                 capacityKw = 8.0,
                 projectType = "Hybrid + Battery",
                 installationLocation = "Beach Road, Kozhikode",
+                consumerNumber = "CONS-1001",
                 assignedPerson = "Suresh Babu",
                 currentStage = "Work Order Signing",
                 quotationAmount = 480000.0
@@ -248,20 +259,34 @@ class ExampleRobolectricTest {
             ksebLtMeterFee = 3500.0,
             structureCost = 18000.0,
             additionalCableCost = 4500.0,
+            extraWorks = listOf(
+                ExtraWorkItem("Earthing Pit", 5000.0),
+                ExtraWorkItem("Surge Protection Upgrade", 2500.0)
+            ),
+            consumerNumber = "CONS-9999",
             deliveryPeriod = "7 Days",
             installationPeriod = "4 Days",
             netMeterPeriod = "21 Days",
             notes = "Includes 5 years workmanship support"
         )
         assertEquals(7500.0, quoteInput.totalKsebFees, 0.01)
-        assertEquals(480000.0, quoteInput.grandTotal, 0.01)
+        assertEquals(7500.0, quoteInput.totalExtraWorks, 0.01)
+        assertEquals(487500.0, quoteInput.grandTotal, 0.01)
 
-        assertTrue(repository.recordQuoteGenerated(project.id, quoteInput.grandTotal, true).isSuccess)
+        assertTrue(
+            repository.recordQuoteGenerated(
+                projectId = project.id,
+                totalQuoteAmount = quoteInput.grandTotal,
+                updateProjectQuotation = true,
+                consumerNumber = quoteInput.consumerNumber
+            ).isSuccess
+        )
         val updatedProject = repository.getProjectById(project.id)!!
-        assertEquals(480000.0, updatedProject.quotationAmount, 0.01)
+        assertEquals(487500.0, updatedProject.quotationAmount, 0.01)
+        assertEquals("CONS-9999", updatedProject.consumerNumber)
 
         val activities = repository.observeCustomerActivity(customer.id).first()
-        assertTrue(activities.any { it.entityType == "QUOTE" && it.description.contains("480000") })
+        assertTrue(activities.any { it.entityType == "QUOTE" && it.description.contains("487500") })
 
         val storedFileName = android.net.Uri.parse(savedDocs[0].localUri).lastPathSegment!!
         val storedFile = java.io.File(context.filesDir, "project_documents/${project.id}/$storedFileName")

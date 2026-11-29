@@ -106,6 +106,9 @@ interface ProjectChecklistDao {
     @Query("DELETE FROM project_checklist WHERE id = :itemId")
     suspend fun deleteChecklistItemById(itemId: String)
 
+    @Query("DELETE FROM project_checklist WHERE projectId = :projectId")
+    suspend fun deleteChecklistForProject(projectId: String)
+
     @Query("DELETE FROM project_checklist")
     suspend fun deleteAllChecklistItems()
 }

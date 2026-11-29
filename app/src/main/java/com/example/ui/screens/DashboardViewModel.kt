@@ -35,7 +35,7 @@ data class ProjectSummaryRow(
 
 data class DashboardUiState(
     val isLoading: Boolean = true,
-    val businessName: String = "Solar Consultancy",
+    val businessName: String = "Solar Consultations",
     val currencySymbol: String = "₹",
     val currencyCode: String = "INR",
     val totalCustomers: Int = 0,

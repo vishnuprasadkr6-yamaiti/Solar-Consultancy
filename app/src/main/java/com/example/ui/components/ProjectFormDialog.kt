@@ -69,6 +69,7 @@ fun ProjectFormDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember(initialProject) { mutableStateOf(initialProject?.name ?: "") }
+    var consumerNumber by remember(initialProject) { mutableStateOf(initialProject?.consumerNumber ?: "") }
     var capacityText by remember(initialProject) {
         mutableStateOf(
             if (initialProject != null) {
@@ -206,6 +207,17 @@ fun ProjectFormDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("project_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = consumerNumber,
+                        onValueChange = { consumerNumber = it },
+                        label = { Text("Consumer Number") },
+                        placeholder = { Text("e.g., 1156789012345") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("project_consumer_number_input")
                     )
 
                     Row(
@@ -461,6 +473,7 @@ fun ProjectFormDialog(
                                     capacityKw = parsedKw,
                                     projectType = projectType,
                                     installationLocation = location,
+                                    consumerNumber = consumerNumber,
                                     assignedPerson = assignedPerson,
                                     currentStage = selectedStage,
                                     status = selectedStatus,

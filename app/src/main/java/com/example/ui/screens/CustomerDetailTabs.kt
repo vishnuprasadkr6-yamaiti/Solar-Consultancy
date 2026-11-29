@@ -226,15 +226,15 @@ fun ChecklistsTabContent(
         EmptyStateCard(
             icon = Icons.Outlined.Checklist,
             title = "No project checklists yet",
-            description = "Add a solar project under the Projects tab for $customerName to automatically initialize the 12 execution checklist steps."
+            description = "Add a solar project under the Projects tab for $customerName to automatically initialize the 32-step Solar Installation Checklist."
         )
         return
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader(
-            title = "Execution Checklists",
-            subtitle = "Track verification and completion of every milestone step per project"
+            title = "Solar Installation Checklist",
+            subtitle = "Track verification and completion of all 32 installation steps per project"
         )
 
         projects.forEach { project ->

@@ -22,6 +22,7 @@ import com.example.data.model.DashboardProjectFilter
 import com.example.data.model.DashboardSectionId
 import com.example.data.model.DashboardTimeFilter
 import com.example.data.model.DatabaseStats
+import com.example.data.model.DefaultChecklist
 import com.example.data.model.DefaultStages
 import com.example.data.model.ProjectStatus
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +49,7 @@ data class ProjectInput(
     val capacityKw: Double,
     val projectType: String,
     val installationLocation: String,
+    val consumerNumber: String = "",
     val assignedPerson: String = "",
     val currentStage: String,
     val status: ProjectStatus = ProjectStatus.ACTIVE,
@@ -138,10 +140,21 @@ class SolarRepository(
                     "Completed"
                 )
                 val existingStages = DefaultStages.decodeStages(current.stagesEncoded)
-                if (existingStages == legacyStages) {
+                val updatedStagesEncoded = if (existingStages == legacyStages) {
+                    DefaultStages.encodeStages(DefaultStages.STAGES)
+                } else {
+                    current.stagesEncoded
+                }
+                val updatedBusinessName = if (current.businessName.equals("Solar Consultancy", ignoreCase = true)) {
+                    "Solar Consultations"
+                } else {
+                    current.businessName
+                }
+                if (updatedStagesEncoded != current.stagesEncoded || updatedBusinessName != current.businessName) {
                     settingsDao.upsertSettings(
                         current.copy(
-                            stagesEncoded = DefaultStages.encodeStages(DefaultStages.STAGES),
+                            businessName = updatedBusinessName,
+                            stagesEncoded = updatedStagesEncoded,
                             updatedAt = System.currentTimeMillis()
                         )
                     )
@@ -327,6 +340,7 @@ class SolarRepository(
                     capacityKw = input.capacityKw,
                     projectType = input.projectType.trim(),
                     installationLocation = input.installationLocation.trim(),
+                    consumerNumber = input.consumerNumber.trim(),
                     assignedPerson = input.assignedPerson.trim(),
                     currentStage = input.currentStage.trim(),
                     status = effectiveStatus.name,
@@ -355,15 +369,12 @@ class SolarRepository(
         val existing = checklistDao.getChecklistForProject(projectId)
         if (existing.isNotEmpty()) return
 
-        val stages = settingsDao.getSettings()?.let { DefaultStages.decodeStages(it.stagesEncoded) }
-            ?: DefaultStages.STAGES
-
-        val items = stages.mapIndexed { index, stageTitle ->
+        val items = DefaultChecklist.STEPS.mapIndexed { index, stepTitle ->
             ProjectChecklist(
                 id = nextFormattedId("CHK"),
                 projectId = projectId,
                 stepOrder = index + 1,
-                title = stageTitle,
+                title = stepTitle,
                 isCompleted = false,
                 completedAt = null,
                 notes = "",
@@ -376,9 +387,6 @@ class SolarRepository(
     suspend fun ensureProjectChecklistsSeeded(customerId: String) = withContext(Dispatchers.IO) {
         db.withTransaction {
             val now = System.currentTimeMillis()
-            val settingsStages = settingsDao.getSettings()?.let { DefaultStages.decodeStages(it.stagesEncoded) }
-                ?: DefaultStages.STAGES
-            // Seed any project for this customer that lacks checklist rows
             val cursor = db.query("SELECT id FROM projects WHERE customerId = ?", arrayOf(customerId))
             val projectIds = mutableListOf<String>()
             cursor.use { c ->
@@ -388,16 +396,23 @@ class SolarRepository(
             }
             for (pid in projectIds) {
                 val existing = checklistDao.getChecklistForProject(pid)
-                if (existing.isEmpty()) {
-                    val items = settingsStages.mapIndexed { idx, stageTitle ->
+                val existingTitles = existing.map { it.title }
+                val isLegacyStageChecklist = existingTitles == DefaultStages.STAGES
+                if (existing.isEmpty() || isLegacyStageChecklist) {
+                    val preservedByTitle = existing.associateBy { it.title.lowercase(Locale.ENGLISH) }
+                    if (isLegacyStageChecklist) {
+                        checklistDao.deleteChecklistForProject(pid)
+                    }
+                    val items = DefaultChecklist.STEPS.mapIndexed { idx, stepTitle ->
+                        val prev = preservedByTitle[stepTitle.lowercase(Locale.ENGLISH)]
                         ProjectChecklist(
                             id = nextFormattedId("CHK"),
                             projectId = pid,
                             stepOrder = idx + 1,
-                            title = stageTitle,
-                            isCompleted = false,
-                            completedAt = null,
-                            notes = "",
+                            title = stepTitle,
+                            isCompleted = prev?.isCompleted ?: false,
+                            completedAt = prev?.completedAt,
+                            notes = prev?.notes ?: "",
                             updatedAt = now
                         )
                     }
@@ -735,7 +750,8 @@ class SolarRepository(
     suspend fun recordQuoteGenerated(
         projectId: String,
         totalQuoteAmount: Double,
-        updateProjectQuotation: Boolean
+        updateProjectQuotation: Boolean,
+        consumerNumber: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             db.withTransaction {
@@ -743,13 +759,15 @@ class SolarRepository(
                     ?: throw IllegalStateException("Project $projectId not found.")
                 val customer = customerDao.getCustomerById(project.customerId)
                 val now = System.currentTimeMillis()
-                if (updateProjectQuotation) {
-                    projectDao.updateProject(
-                        project.copy(quotationAmount = totalQuoteAmount, updatedAt = now)
+                val resolvedConsumerNumber = consumerNumber?.trim() ?: project.consumerNumber
+                val resolvedQuotation = if (updateProjectQuotation) totalQuoteAmount else project.quotationAmount
+                projectDao.updateProject(
+                    project.copy(
+                        quotationAmount = resolvedQuotation,
+                        consumerNumber = resolvedConsumerNumber,
+                        updatedAt = now
                     )
-                } else {
-                    projectDao.updateProject(project.copy(updatedAt = now))
-                }
+                )
                 if (customer != null) {
                     customerDao.updateCustomer(customer.copy(updatedAt = now))
                 }
@@ -757,7 +775,7 @@ class SolarRepository(
                     entityType = "QUOTE",
                     entityId = projectId,
                     customerId = project.customerId,
-                    description = "Offline Quote PDF generated for project ${project.id} (Total: ₹${totalQuoteAmount.toLong()}).",
+                    description = "Offline Quote PDF generated for ${project.name} (Total: ₹${totalQuoteAmount.toLong()}).",
                     timestamp = now
                 )
             }
@@ -781,6 +799,7 @@ class SolarRepository(
                         capacityKw = input.capacityKw,
                         projectType = input.projectType.trim(),
                         installationLocation = input.installationLocation.trim(),
+                        consumerNumber = input.consumerNumber.trim(),
                         assignedPerson = input.assignedPerson.trim(),
                         currentStage = input.currentStage.trim(),
                         status = input.status.name,

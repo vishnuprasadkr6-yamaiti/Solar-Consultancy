@@ -83,6 +83,9 @@ class CreateQuoteViewModel(
             return
         }
 
+        val cleanConsumerNo = input.consumerNumber.trim()
+        val effectiveProject = project.copy(consumerNumber = cleanConsumerNo)
+
         viewModelScope.launch {
             _uiState.update { it.copy(isGenerating = true, errorMessage = null) }
             val result = runCatching {
@@ -91,22 +94,28 @@ class CreateQuoteViewModel(
                         context = context.applicationContext,
                         settings = state.settings,
                         customer = customer,
-                        project = project,
-                        quote = input
+                        project = effectiveProject,
+                        quote = input.copy(consumerNumber = cleanConsumerNo)
                     )
                 }
                 repository.recordQuoteGenerated(
                     projectId = project.id,
                     totalQuoteAmount = pdfResult.grandTotal,
-                    updateProjectQuotation = updateProjectQuotation
-                )
+                    updateProjectQuotation = updateProjectQuotation,
+                    consumerNumber = cleanConsumerNo
+                ).getOrThrow()
                 pdfResult
             }
 
             result.fold(
                 onSuccess = { generated ->
+                    val refreshedProject = repository.getProjectById(project.id) ?: effectiveProject
                     _uiState.update {
-                        it.copy(isGenerating = false, generatedResult = generated)
+                        it.copy(
+                            isGenerating = false,
+                            project = refreshedProject,
+                            generatedResult = generated
+                        )
                     }
                 },
                 onFailure = { err ->

@@ -13,6 +13,11 @@ import com.example.data.local.SettingsEntity
 import java.io.File
 import java.io.FileOutputStream
 
+data class ExtraWorkItem(
+    val description: String,
+    val amount: Double
+)
+
 data class QuoteInputData(
     val systemPrice: Double,
     val ksebFeasibilityFee: Double,
@@ -21,6 +26,8 @@ data class QuoteInputData(
     val ksebLtMeterFee: Double,
     val structureCost: Double,
     val additionalCableCost: Double,
+    val extraWorks: List<ExtraWorkItem> = emptyList(),
+    val consumerNumber: String = "",
     val deliveryPeriod: String,
     val installationPeriod: String,
     val netMeterPeriod: String,
@@ -29,8 +36,11 @@ data class QuoteInputData(
     val totalKsebFees: Double
         get() = ksebFeasibilityFee + ksebPlantRegistrationFee + ksebAgreementFee + ksebLtMeterFee
 
+    val totalExtraWorks: Double
+        get() = extraWorks.sumOf { it.amount }
+
     val grandTotal: Double
-        get() = systemPrice + totalKsebFees + structureCost + additionalCableCost
+        get() = systemPrice + totalKsebFees + structureCost + additionalCableCost + totalExtraWorks
 }
 
 data class GeneratedQuoteResult(
@@ -44,6 +54,7 @@ object QuotePdfGenerator {
     private const val PAGE_WIDTH = 595 // A4 width in points (72 dpi)
     private const val PAGE_HEIGHT = 842 // A4 height in points
     private const val MARGIN = 40f
+    private const val TAGLINE = "Consultations/Installations/Services"
 
     fun generateQuotePdf(
         context: Context,
@@ -53,9 +64,11 @@ object QuotePdfGenerator {
         quote: QuoteInputData
     ): GeneratedQuoteResult {
         val document = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
-        val page = document.startPage(pageInfo)
-        val canvas = page.canvas
+        var pageNumber = 1
+        var page = document.startPage(
+            PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+        )
+        var canvas = page.canvas
 
         val greenColor = Color.rgb(27, 94, 63)
         val darkText = Color.rgb(25, 29, 26)
@@ -80,9 +93,14 @@ object QuotePdfGenerator {
             textSize = 18f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
+        val taglineWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(218, 240, 226)
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+        }
         val subWhitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(227, 241, 233)
-            textSize = 10f
+            textSize = 9.5f
         }
         val sectionTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = greenColor
@@ -114,17 +132,52 @@ object QuotePdfGenerator {
             textAlign = Paint.Align.RIGHT
         }
 
+        val companyName = settings.businessName.trim().let { raw ->
+            if (raw.isEmpty() || raw.equals("Solar Consultancy", ignoreCase = true)) {
+                "Solar Consultations"
+            } else {
+                raw
+            }
+        }
+        val rightX = PAGE_WIDTH - MARGIN
+        val effectiveConsumerNumber = quote.consumerNumber.trim()
+            .ifBlank { project.consumerNumber.trim() }
+
+        fun drawFooter() {
+            val footerY = PAGE_HEIGHT - 44f
+            canvas.drawLine(MARGIN, footerY - 12f, rightX, footerY - 12f, linePaint)
+            canvas.drawText(
+                "Generated offline by $companyName • Valid subject to final site inspection.",
+                MARGIN,
+                footerY + 4f,
+                mutedPaint
+            )
+        }
+
+        fun ensureSpace(neededHeight: Float, currentY: Float): Float {
+            if (currentY + neededHeight <= PAGE_HEIGHT - 68f) return currentY
+            drawFooter()
+            document.finishPage(page)
+            pageNumber += 1
+            page = document.startPage(
+                PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+            )
+            canvas = page.canvas
+            return MARGIN + 8f
+        }
+
         // 1. Header Banner
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 96f, headerBgPaint)
-        canvas.drawText(settings.businessName.ifBlank { "Solar Consultancy" }, MARGIN, 38f, titleWhitePaint)
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 110f, headerBgPaint)
+        canvas.drawText(companyName, MARGIN, 34f, titleWhitePaint)
+        canvas.drawText(TAGLINE, MARGIN, 50f, taglineWhitePaint)
         val contactLine = listOf(settings.businessPhone, settings.businessEmail, settings.taxOrGstId)
             .filter { it.isNotBlank() }
             .joinToString("  •  ")
         if (contactLine.isNotBlank()) {
-            canvas.drawText(contactLine, MARGIN, 56f, subWhitePaint)
+            canvas.drawText(contactLine.take(65), MARGIN, 70f, subWhitePaint)
         }
         if (settings.businessAddress.isNotBlank()) {
-            canvas.drawText(settings.businessAddress.take(80), MARGIN, 72f, subWhitePaint)
+            canvas.drawText(settings.businessAddress.take(68), MARGIN, 86f, subWhitePaint)
         }
 
         val quoteBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -138,23 +191,25 @@ object QuotePdfGenerator {
             textSize = 9.5f
             textAlign = Paint.Align.RIGHT
         }
-        val rightX = PAGE_WIDTH - MARGIN
-        canvas.drawText("SOLAR QUOTATION", rightX, 40f, quoteBadgePaint)
-        canvas.drawText("Ref: QT-${project.id}", rightX, 58f, quoteSubRightPaint)
-        canvas.drawText("Date: ${Formatters.formatDate(System.currentTimeMillis())}", rightX, 74f, quoteSubRightPaint)
+        canvas.drawText("SOLAR QUOTATION", rightX, 36f, quoteBadgePaint)
+        canvas.drawText("Date: ${Formatters.formatDate(System.currentTimeMillis())}", rightX, 54f, quoteSubRightPaint)
+        if (effectiveConsumerNumber.isNotBlank()) {
+            canvas.drawText("Consumer No: $effectiveConsumerNumber", rightX, 70f, quoteSubRightPaint)
+        }
 
-        var y = 122f
+        var y = 130f
 
         // 2. Customer & Project Summary Box
-        canvas.drawRect(MARGIN, y, rightX, y + 86f, boxBgPaint)
+        val summaryHeight = if (effectiveConsumerNumber.isNotBlank()) 100f else 86f
+        canvas.drawRect(MARGIN, y, rightX, y + summaryHeight, boxBgPaint)
         canvas.drawText("PREPARED FOR", MARGIN + 12f, y + 18f, sectionTitlePaint)
-        canvas.drawText("${customer.fullName} (${customer.id})", MARGIN + 12f, y + 36f, bodyBoldPaint)
+        canvas.drawText(customer.fullName, MARGIN + 12f, y + 36f, bodyBoldPaint)
         canvas.drawText("Phone: ${customer.primaryPhone}", MARGIN + 12f, y + 52f, bodyPaint)
         val custAddr = listOf(customer.address, customer.city, customer.postalCode)
             .filter { it.isNotBlank() }
             .joinToString(", ")
         canvas.drawText(
-            if (custAddr.isNotBlank()) custAddr.take(44) else "Location: ${project.installationLocation}",
+            if (custAddr.isNotBlank()) custAddr.take(40) else "Location: ${project.installationLocation.take(32)}",
             MARGIN + 12f,
             y + 68f,
             mutedPaint
@@ -162,18 +217,22 @@ object QuotePdfGenerator {
 
         val midX = PAGE_WIDTH / 2f + 10f
         canvas.drawText("PROJECT DETAILS", midX, y + 18f, sectionTitlePaint)
-        canvas.drawText("${project.name} (${project.id})", midX, y + 36f, bodyBoldPaint)
+        canvas.drawText(project.name, midX, y + 36f, bodyBoldPaint)
         canvas.drawText(
             "Capacity: ${Formatters.formatCapacityKw(project.capacityKw)}  •  ${project.projectType}",
             midX,
             y + 52f,
             bodyPaint
         )
-        canvas.drawText("Site: ${project.installationLocation.take(38)}", midX, y + 68f, mutedPaint)
+        canvas.drawText("Site: ${project.installationLocation.take(36)}", midX, y + 68f, mutedPaint)
+        if (effectiveConsumerNumber.isNotBlank()) {
+            canvas.drawText("Consumer No: $effectiveConsumerNumber", midX, y + 84f, bodyBoldPaint)
+        }
 
-        y += 110f
+        y += summaryHeight + 22f
 
         // 3. Cost Breakdown Table
+        y = ensureSpace(80f, y)
         canvas.drawText("COST BREAKDOWN (INR)", MARGIN, y, sectionTitlePaint)
         y += 10f
         canvas.drawRect(MARGIN, y, rightX, y + 26f, boxBgPaint)
@@ -182,17 +241,22 @@ object QuotePdfGenerator {
         canvas.drawText("Amount", rightX - 10f, y + 17f, rightHeaderPaint)
         y += 26f
 
-        val costRows = listOf(
-            "Solar System Price (${Formatters.formatCapacityKw(project.capacityKw)})" to quote.systemPrice,
-            "KSEB Feasibility Fee" to quote.ksebFeasibilityFee,
-            "KSEB Plant Registration Fee" to quote.ksebPlantRegistrationFee,
-            "KSEB Agreement Fee" to quote.ksebAgreementFee,
-            "KSEB LT Meter Fee" to quote.ksebLtMeterFee,
-            "Mounting Structure Cost" to quote.structureCost,
-            "Additional Cable Cost" to quote.additionalCableCost
-        )
+        val costRows = buildList {
+            add("Solar System Price (${Formatters.formatCapacityKw(project.capacityKw)})" to quote.systemPrice)
+            add("KSEB Feasibility Fee" to quote.ksebFeasibilityFee)
+            add("KSEB Plant Registration Fee" to quote.ksebPlantRegistrationFee)
+            add("KSEB Agreement Fee" to quote.ksebAgreementFee)
+            add("KSEB LT Meter Fee" to quote.ksebLtMeterFee)
+            add("Mounting Structure Cost" to quote.structureCost)
+            add("Additional Cable Cost" to quote.additionalCableCost)
+            quote.extraWorks.forEach { extra ->
+                val title = extra.description.trim().ifBlank { "Extra Work" }
+                add("Extra Work: ${title.take(48)}" to extra.amount)
+            }
+        }
 
         costRows.forEach { (label, amount) ->
+            y = ensureSpace(28f, y)
             canvas.drawLine(MARGIN, y, rightX, y, linePaint)
             canvas.drawText(label, MARGIN + 10f, y + 18f, bodyPaint)
             canvas.drawText(Formatters.formatCurrency(amount, "₹", "INR"), rightX - 10f, y + 18f, rightAmountPaint)
@@ -200,6 +264,7 @@ object QuotePdfGenerator {
         }
 
         // Grand Total Row
+        y = ensureSpace(40f, y)
         canvas.drawLine(MARGIN, y, rightX, y, linePaint)
         canvas.drawRect(MARGIN, y, rightX, y + 34f, boxBgPaint)
         val totalLabelPaint = Paint(sectionTitlePaint).apply { textSize = 12.5f }
@@ -213,9 +278,10 @@ object QuotePdfGenerator {
         y += 34f
         canvas.drawLine(MARGIN, y, rightX, y, linePaint)
 
-        y += 28f
+        y += 26f
 
         // 4. Execution Timeline Table
+        y = ensureSpace(100f, y)
         canvas.drawText("ESTIMATED TIMELINE", MARGIN, y, sectionTitlePaint)
         y += 10f
         val timelineRows = listOf(
@@ -232,29 +298,25 @@ object QuotePdfGenerator {
         canvas.drawLine(MARGIN, y, rightX, y, linePaint)
 
         if (quote.notes.isNotBlank()) {
-            y += 26f
+            val noteLines = quote.notes.lines().take(5)
+            y = ensureSpace(26f + (noteLines.size * 15f), y + 24f)
             canvas.drawText("TERMS & NOTES", MARGIN, y, sectionTitlePaint)
             y += 16f
-            quote.notes.lines().take(5).forEach { noteLine ->
+            noteLines.forEach { noteLine ->
                 canvas.drawText(noteLine.take(90), MARGIN, y, bodyPaint)
                 y += 15f
             }
         }
 
-        // Footer
-        val footerY = PAGE_HEIGHT - 44f
-        canvas.drawLine(MARGIN, footerY - 12f, rightX, footerY - 12f, linePaint)
-        canvas.drawText(
-            "Generated offline by ${settings.businessName.ifBlank { "SolarDesk" }} • Valid subject to final site inspection.",
-            MARGIN,
-            footerY + 4f,
-            mutedPaint
-        )
-
+        drawFooter()
         document.finishPage(page)
 
         val quotesDir = File(context.filesDir, "quotes").apply { mkdirs() }
-        val file = File(quotesDir, "Quote_${project.id}_${System.currentTimeMillis()}.pdf")
+        val safeName = project.name
+            .replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .trim('_')
+            .ifEmpty { "Solar_Project" }
+        val file = File(quotesDir, "Solar_Quotation_${safeName}_${System.currentTimeMillis()}.pdf")
         FileOutputStream(file).use { out ->
             document.writeTo(out)
         }

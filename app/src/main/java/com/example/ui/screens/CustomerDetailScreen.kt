@@ -813,6 +813,13 @@ private fun ProjectCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (project.consumerNumber.isNotBlank()) {
+                    Text(
+                        text = "Consumer No: ${project.consumerNumber}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 Text(
                     text = "Location: ${project.installationLocation}",
                     style = MaterialTheme.typography.bodySmall,

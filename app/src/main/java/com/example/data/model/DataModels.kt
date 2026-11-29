@@ -71,6 +71,43 @@ object DefaultStages {
     }
 }
 
+object DefaultChecklist {
+    val STEPS: List<String> = listOf(
+        "Survey",
+        "Work Order (Feasibility)",
+        "Document Collection",
+        "Aadhaar",
+        "PAN Card",
+        "Passbook",
+        "Building Tax",
+        "Booking Amount Received",
+        "MNRE Registration",
+        "Loan Process",
+        "Loan Paper Submission to Bank",
+        "1st Part Sanctioned",
+        "SLD Request",
+        "System Delivery Request",
+        "System Delivery (Feasibility)",
+        "Industrial Work",
+        "Electrical Work (Photo Received)",
+        "Inverter Programming",
+        "Completion Report Preparing",
+        "Annexure 2",
+        "Annexure 3",
+        "Meter Test Report",
+        "DCR from Tata",
+        "SLD",
+        "Customer Sign",
+        "Plant Registration Fee",
+        "KSEB Report Submission",
+        "Net Metering",
+        "Process Status",
+        "App Installation",
+        "Loan Second Part",
+        "Subsidy"
+    )
+}
+
 data class DashboardPreferences(
     val sectionOrder: List<DashboardSectionId> = DashboardSectionId.entries,
     val hiddenSections: Set<DashboardSectionId> = emptySet(),

@@ -54,6 +54,7 @@ data class ProjectEntity(
     val capacityKw: Double,
     val projectType: String,
     val installationLocation: String,
+    val consumerNumber: String = "",
     val assignedPerson: String = "",
     val currentStage: String,
     val status: String, // ACTIVE, COMPLETED, ARCHIVED
@@ -163,7 +164,7 @@ data class SequenceCounterEntity(
 @Entity(tableName = "settings")
 data class SettingsEntity(
     @PrimaryKey val id: Int = 1,
-    val businessName: String = "Solar Consultancy",
+    val businessName: String = "Solar Consultations",
     val businessPhone: String = "",
     val businessEmail: String = "",
     val businessAddress: String = "",
