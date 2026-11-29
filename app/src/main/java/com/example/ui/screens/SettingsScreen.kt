@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.model.DefaultStages
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ErrorBanner
@@ -522,6 +523,14 @@ fun SettingsScreen(
                                             text = "${state.dbStats.customerCount} customers • ${state.dbStats.projectCount} projects • ${state.dbStats.checklistCount} checklist items • ${state.dbStats.documentCount} documents • ${state.dbStats.activityCount} activity logs",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "App Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .padding(top = 4.dp)
+                                                .testTag("app_version_text")
                                         )
                                     }
                                 }
