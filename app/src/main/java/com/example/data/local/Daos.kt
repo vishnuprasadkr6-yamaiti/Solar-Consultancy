@@ -24,11 +24,17 @@ interface CustomerDao {
     @Query("SELECT * FROM customers WHERE id = :customerId")
     suspend fun getCustomerById(customerId: String): CustomerEntity?
 
+    @Query("SELECT * FROM customers ORDER BY updatedAt DESC")
+    suspend fun getAllCustomers(): List<CustomerEntity>
+
     @Query("SELECT COUNT(*) FROM customers")
     suspend fun countCustomers(): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCustomer(customer: CustomerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCustomers(customers: List<CustomerEntity>)
 
     @Update
     suspend fun updateCustomer(customer: CustomerEntity)
@@ -48,11 +54,17 @@ interface ProjectDao {
     @Query("SELECT * FROM projects WHERE id = :projectId")
     suspend fun getProjectById(projectId: String): ProjectEntity?
 
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
+    suspend fun getAllProjects(): List<ProjectEntity>
+
     @Query("SELECT COUNT(*) FROM projects")
     suspend fun countProjects(): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertProject(project: ProjectEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertProjects(projects: List<ProjectEntity>)
 
     @Update
     suspend fun updateProject(project: ProjectEntity)
@@ -76,6 +88,9 @@ interface ProjectChecklistDao {
 
     @Query("SELECT * FROM project_checklist WHERE projectId = :projectId ORDER BY stepOrder ASC")
     suspend fun getChecklistForProject(projectId: String): List<ProjectChecklist>
+
+    @Query("SELECT * FROM project_checklist ORDER BY projectId ASC, stepOrder ASC")
+    suspend fun getAllChecklistItems(): List<ProjectChecklist>
 
     @Query("SELECT * FROM project_checklist WHERE id = :itemId")
     suspend fun getChecklistItemById(itemId: String): ProjectChecklist?
@@ -158,6 +173,9 @@ interface ProjectDocumentDao {
     @Query("SELECT * FROM project_documents WHERE id = :documentId")
     suspend fun getDocumentById(documentId: String): ProjectDocument?
 
+    @Query("SELECT * FROM project_documents ORDER BY addedAt DESC")
+    suspend fun getAllDocuments(): List<ProjectDocument>
+
     @Query("SELECT COUNT(*) FROM project_documents")
     suspend fun countDocuments(): Int
 
@@ -183,11 +201,17 @@ interface ActivityLogDao {
     )
     fun observeActivityForCustomer(customerId: String): Flow<List<ActivityLogEntity>>
 
+    @Query("SELECT * FROM activity_log ORDER BY timestamp DESC")
+    suspend fun getAllActivities(): List<ActivityLogEntity>
+
     @Query("SELECT COUNT(*) FROM activity_log")
     suspend fun countActivities(): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertActivity(activity: ActivityLogEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertActivities(activities: List<ActivityLogEntity>)
 
     @Query("DELETE FROM activity_log")
     suspend fun deleteAllActivities()
@@ -198,8 +222,14 @@ interface SequenceCounterDao {
     @Query("SELECT * FROM sequence_counters WHERE prefix = :prefix")
     suspend fun getCounter(prefix: String): SequenceCounterEntity?
 
+    @Query("SELECT * FROM sequence_counters")
+    suspend fun getAllCounters(): List<SequenceCounterEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCounter(counter: SequenceCounterEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCounters(counters: List<SequenceCounterEntity>)
 
     @Query("DELETE FROM sequence_counters")
     suspend fun deleteAllCounters()

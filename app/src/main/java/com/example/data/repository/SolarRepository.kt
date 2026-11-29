@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import android.util.Patterns
 import androidx.core.content.FileProvider
 import androidx.room.withTransaction
+import com.example.data.backup.BackupManager
+import com.example.data.backup.BackupSummary
 import com.example.data.local.ActivityLogEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.ChecklistProjectStatusRow
@@ -71,6 +73,7 @@ class SolarRepository(
     private val activityDao = db.activityLogDao()
     private val counterDao = db.sequenceCounterDao()
     private val settingsDao = db.settingsDao()
+    private val backupManager = BackupManager(context, db, preferencesStore)
 
     val allCustomers: Flow<List<CustomerEntity>> = customerDao.observeAllCustomers()
     val allProjects: Flow<List<ProjectEntity>> = projectDao.observeAllProjects()
@@ -962,9 +965,19 @@ class SolarRepository(
             File(context.filesDir, "project_documents").deleteRecursively()
             File(context.filesDir, "project_photos").deleteRecursively()
             File(context.filesDir, "quotes").deleteRecursively()
+            File(context.filesDir, "backups").deleteRecursively()
             preferencesStore.resetDashboardPreferences()
         }
     }
+
+    suspend fun exportBackupToUri(targetUri: Uri): Result<BackupSummary> =
+        backupManager.exportBackupToUri(targetUri)
+
+    suspend fun createShareableBackupZip(): Result<Pair<Uri, BackupSummary>> =
+        backupManager.createShareableBackupZip()
+
+    suspend fun importBackupFromUri(sourceUri: Uri): Result<BackupSummary> =
+        backupManager.importBackupFromUri(sourceUri)
 
     suspend fun setDashboardProjectFilter(filter: DashboardProjectFilter) {
         preferencesStore.saveProjectFilter(filter)

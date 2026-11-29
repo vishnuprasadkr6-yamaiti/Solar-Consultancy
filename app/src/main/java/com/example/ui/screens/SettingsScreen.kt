@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.background
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,9 +24,12 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -49,15 +55,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.DefaultStages
+import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LocalOnlyNoticeBanner
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SolarCard
 import com.example.util.Formatters
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -66,6 +77,7 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
     var businessName by remember(state.settings) { mutableStateOf(state.settings.businessName) }
     var businessPhone by remember(state.settings) { mutableStateOf(state.settings.businessPhone) }
@@ -78,12 +90,43 @@ fun SettingsScreen(
     }
     var newStageName by remember { mutableStateOf("") }
     var showResetDialog by remember { mutableStateOf(false) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri)
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingRestoreUri = uri
+        }
+    }
 
     LaunchedEffect(state.snackbarMessage) {
         val msg = state.snackbarMessage
         if (msg != null) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    LaunchedEffect(state.shareBackupUri) {
+        val shareUri = state.shareBackupUri ?: return@LaunchedEffect
+        viewModel.clearShareBackupUri()
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                putExtra(Intent.EXTRA_SUBJECT, "SolarDesk Backup")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share SolarDesk Backup"))
         }
     }
 
@@ -126,6 +169,100 @@ fun SettingsScreen(
                                 message = state.errorMessage!!,
                                 onDismiss = viewModel::clearError
                             )
+                        }
+                    }
+                }
+
+                // Backup & Restore Card
+                item {
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = maxContentWidth)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SectionHeader(
+                            title = "Backup & Restore",
+                            subtitle = "Save or restore all records and attached documents as a .zip file"
+                        )
+                        SolarCard {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Export a portable .zip backup before reinstalling updates or moving to another phone. Includes customers, projects, 32-step checklists, PDF/DOC attachments, activity history, and settings.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = {
+                                        val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date())
+                                        exportBackupLauncher.launch("SolarDesk_Backup_$stamp.zip")
+                                    },
+                                    enabled = !state.isSaving,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("export_backup_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Download,
+                                        contentDescription = "Save backup archive",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Save Backup (.zip)")
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.shareBackup() },
+                                        enabled = !state.isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("share_backup_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Share,
+                                            contentDescription = "Share backup",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Share Backup")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            restoreBackupLauncher.launch(
+                                                arrayOf(
+                                                    "application/zip",
+                                                    "application/x-zip-compressed",
+                                                    "application/octet-stream",
+                                                    "*/*"
+                                                )
+                                            )
+                                        },
+                                        enabled = !state.isSaving,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("restore_backup_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Restore,
+                                            contentDescription = "Restore backup",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Restore")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -491,6 +628,23 @@ fun SettingsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (pendingRestoreUri != null) {
+        ConfirmActionDialog(
+            title = "Restore From Backup?",
+            message = "This replaces all current customers, projects, checklists, attached documents, and settings on this device with the data from the selected backup file.",
+            confirmLabel = "Restore Data",
+            isDestructive = true,
+            onConfirm = {
+                val uri = pendingRestoreUri
+                pendingRestoreUri = null
+                if (uri != null) {
+                    viewModel.restoreBackupFromUri(uri)
+                }
+            },
+            onDismiss = { pendingRestoreUri = null }
         )
     }
 }

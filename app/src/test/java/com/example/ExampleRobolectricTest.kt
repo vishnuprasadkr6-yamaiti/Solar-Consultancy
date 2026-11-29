@@ -50,6 +50,12 @@ class ExampleRobolectricTest {
     @After
     fun tearDown() {
         db.close()
+        runCatching {
+            val cacheField = androidx.core.content.FileProvider::class.java.getDeclaredField("sCache")
+            cacheField.isAccessible = true
+            @Suppress("UNCHECKED_CAST")
+            (cacheField.get(null) as? MutableMap<*, *>)?.clear()
+        }
     }
 
     @Test
@@ -295,6 +301,118 @@ class ExampleRobolectricTest {
         assertTrue(repository.deleteProjectDocument(savedDocs[0].id).isSuccess)
         assertFalse(storedFile.exists())
         assertEquals(1, repository.observeProjectDocuments(project.id).first().size)
+    }
+
+    @Test
+    fun `full zip backup and restore preserves customers, projects, checklists, documents, settings, and activity logs`() = runTest {
+        repository.ensureDefaultSettings()
+        repository.saveSettings(
+            businessName = "Solar Consultations",
+            businessPhone = "9876500001",
+            businessEmail = "desk@solarconsult.in",
+            businessAddress = "Calicut, Kerala",
+            taxOrGstId = "32ABCDE1234F1Z5",
+            currencySymbol = "₹",
+            currencyCode = "INR",
+            stages = com.example.data.model.DefaultStages.STAGES
+        ).getOrThrow()
+        repository.setDashboardProjectFilter(com.example.data.model.DashboardProjectFilter.COMPLETED)
+
+        val customer = repository.createCustomer(
+            CustomerInput(
+                fullName = "Meera Krishnan",
+                primaryPhone = "9847011223",
+                address = "Mavoor Road, Calicut",
+                notes = "3-phase residential enquiry"
+            )
+        ).getOrThrow()
+
+        val project = repository.createProject(
+            ProjectInput(
+                customerId = customer.id,
+                name = "Krishnan 6kW On-Grid",
+                capacityKw = 6.0,
+                projectType = "Residential Rooftop",
+                installationLocation = "11.2588, 75.7804",
+                consumerNumber = "1165400987654",
+                assignedPerson = "Anand Raj",
+                currentStage = "MNRE Registration",
+                quotationAmount = 345000.0
+            )
+        ).getOrThrow()
+
+        val checklistBefore = repository.observeCustomerChecklists(customer.id).first()
+        assertEquals(32, checklistBefore.size)
+        repository.toggleChecklistItem(checklistBefore[0].id, true).getOrThrow()
+        repository.updateChecklistItemNote(checklistBefore[0].id, "Survey photos verified").getOrThrow()
+
+        val sourcePdf = java.io.File(context.cacheDir, "consumer_bill.pdf").apply {
+            writeBytes("%PDF-1.4 backup test payload".toByteArray())
+        }
+        val savedDocs = repository.savePickedDocuments(
+            project.id,
+            listOf(android.net.Uri.fromFile(sourcePdf))
+        ).getOrThrow()
+        assertEquals(1, savedDocs.size)
+
+        val backupZip = java.io.File(context.cacheDir, "solardesk_test_backup.zip")
+        val exportSummary = repository.exportBackupToUri(android.net.Uri.fromFile(backupZip)).getOrThrow()
+        assertEquals(1, exportSummary.customerCount)
+        assertEquals(1, exportSummary.projectCount)
+        assertEquals(32, exportSummary.checklistCount)
+        assertEquals(1, exportSummary.documentCount)
+        assertTrue(backupZip.exists() && backupZip.length() > 0L)
+
+        val (shareUri, shareSummary) = repository.createShareableBackupZip().getOrThrow()
+        assertTrue(shareUri.toString().startsWith("content://${context.packageName}.fileprovider/backups/"))
+        assertEquals(1, shareSummary.documentCount)
+
+        // Wipe everything completely to simulate app reinstall / fresh device
+        repository.resetAllApplicationData().getOrThrow()
+        assertEquals(0, repository.allCustomers.first().size)
+        assertEquals(0, repository.allProjects.first().size)
+        assertEquals(0, repository.getDatabaseStats().documentCount)
+        assertEquals(com.example.data.model.DashboardProjectFilter.ACTIVE, repository.dashboardPreferences.first().projectFilter)
+
+        // Restore from backup archive
+        val restoreSummary = repository.importBackupFromUri(android.net.Uri.fromFile(backupZip)).getOrThrow()
+        assertEquals(1, restoreSummary.customerCount)
+        assertEquals(1, restoreSummary.projectCount)
+        assertEquals(32, restoreSummary.checklistCount)
+        assertEquals(1, restoreSummary.documentCount)
+
+        val restoredCustomers = repository.allCustomers.first()
+        assertEquals(1, restoredCustomers.size)
+        assertEquals("Meera Krishnan", restoredCustomers[0].fullName)
+        assertEquals("9847011223", restoredCustomers[0].primaryPhone)
+
+        val restoredProjects = repository.allProjects.first()
+        assertEquals(1, restoredProjects.size)
+        assertEquals("1165400987654", restoredProjects[0].consumerNumber)
+        assertEquals("Anand Raj", restoredProjects[0].assignedPerson)
+
+        val restoredChecklist = repository.observeCustomerChecklists(customer.id).first()
+        assertEquals(32, restoredChecklist.size)
+        assertTrue(restoredChecklist[0].isCompleted)
+        assertEquals("Survey photos verified", restoredChecklist[0].notes)
+
+        val restoredDocs = repository.observeProjectDocuments(project.id).first()
+        assertEquals(1, restoredDocs.size)
+        assertEquals("consumer_bill.pdf", restoredDocs[0].fileName)
+        assertTrue(restoredDocs[0].localUri.startsWith("content://${context.packageName}.fileprovider/project_documents/${project.id}/"))
+        val restoredFileName = android.net.Uri.parse(restoredDocs[0].localUri).lastPathSegment!!
+        val restoredFile = java.io.File(context.filesDir, "project_documents/${project.id}/$restoredFileName")
+        assertTrue(restoredFile.exists())
+        assertEquals("%PDF-1.4 backup test payload", restoredFile.readText())
+
+        val restoredSettings = repository.settings.first()
+        assertEquals("Solar Consultations", restoredSettings.businessName)
+        assertEquals("32ABCDE1234F1Z5", restoredSettings.taxOrGstId)
+        assertEquals(
+            com.example.data.model.DashboardProjectFilter.COMPLETED,
+            repository.dashboardPreferences.first().projectFilter
+        )
+        assertTrue(repository.observeCustomerActivity(customer.id).first().isNotEmpty())
     }
 
     @Test

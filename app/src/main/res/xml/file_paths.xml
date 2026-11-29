@@ -9,4 +9,7 @@
     <files-path
         name="quotes"
         path="quotes/" />
+    <files-path
+        name="backups"
+        path="backups/" />
 </paths>

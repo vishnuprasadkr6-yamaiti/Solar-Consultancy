@@ -11,6 +11,7 @@ import com.example.data.model.DashboardProjectFilter
 import com.example.data.model.DashboardSectionId
 import com.example.data.model.DashboardTimeFilter
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dashboardDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -83,6 +84,18 @@ class PreferencesStore(private val context: Context) {
     suspend fun saveSectionOrder(order: List<DashboardSectionId>) {
         context.dashboardDataStore.edit { prefs ->
             prefs[Keys.SECTION_ORDER] = order.joinToString(",") { it.name }
+        }
+    }
+
+    suspend fun getDashboardPreferencesSnapshot(): DashboardPreferences =
+        dashboardPreferences.first()
+
+    suspend fun restoreDashboardPreferences(prefsData: DashboardPreferences) {
+        context.dashboardDataStore.edit { prefs ->
+            prefs[Keys.SECTION_ORDER] = prefsData.sectionOrder.joinToString(",") { it.name }
+            prefs[Keys.HIDDEN_SECTIONS] = prefsData.hiddenSections.joinToString(",") { it.name }
+            prefs[Keys.PROJECT_FILTER] = prefsData.projectFilter.name
+            prefs[Keys.TIME_FILTER] = prefsData.timeFilter.name
         }
     }
 

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.SettingsEntity
@@ -21,7 +22,8 @@ data class SettingsUiState(
     val dbStats: DatabaseStats = DatabaseStats(),
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val shareBackupUri: Uri? = null
 )
 
 class SettingsViewModel(private val repository: SolarRepository) : ViewModel() {
@@ -32,7 +34,8 @@ class SettingsViewModel(private val repository: SolarRepository) : ViewModel() {
     private data class TransientState(
         val isSaving: Boolean = false,
         val errorMessage: String? = null,
-        val snackbarMessage: String? = null
+        val snackbarMessage: String? = null,
+        val shareBackupUri: Uri? = null
     )
 
     init {
@@ -51,7 +54,8 @@ class SettingsViewModel(private val repository: SolarRepository) : ViewModel() {
             dbStats = stats,
             isSaving = transient.isSaving,
             errorMessage = transient.errorMessage,
-            snackbarMessage = transient.snackbarMessage
+            snackbarMessage = transient.snackbarMessage,
+            shareBackupUri = transient.shareBackupUri
         )
     }.stateIn(
         scope = viewModelScope,
@@ -71,6 +75,87 @@ class SettingsViewModel(private val repository: SolarRepository) : ViewModel() {
 
     fun clearSnackbar() {
         transientState.update { it.copy(snackbarMessage = null) }
+    }
+
+    fun clearShareBackupUri() {
+        transientState.update { it.copy(shareBackupUri = null) }
+    }
+
+    fun exportBackupToUri(targetUri: Uri) {
+        if (transientState.value.isSaving) return
+        viewModelScope.launch {
+            transientState.update { it.copy(isSaving = true, errorMessage = null) }
+            repository.exportBackupToUri(targetUri).fold(
+                onSuccess = { summary ->
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            snackbarMessage = "Backup saved (${summary.customerCount} customers, ${summary.projectCount} projects, ${summary.documentCount} documents)."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = err.message ?: "Failed to export backup archive."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun shareBackup() {
+        if (transientState.value.isSaving) return
+        viewModelScope.launch {
+            transientState.update { it.copy(isSaving = true, errorMessage = null) }
+            repository.createShareableBackupZip().fold(
+                onSuccess = { (uri, summary) ->
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            shareBackupUri = uri,
+                            snackbarMessage = "Backup ready to share (${summary.customerCount} customers, ${summary.projectCount} projects)."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = err.message ?: "Failed to prepare backup for sharing."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun restoreBackupFromUri(sourceUri: Uri) {
+        if (transientState.value.isSaving) return
+        viewModelScope.launch {
+            transientState.update { it.copy(isSaving = true, errorMessage = null) }
+            repository.importBackupFromUri(sourceUri).fold(
+                onSuccess = { summary ->
+                    refreshDatabaseStats()
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            snackbarMessage = "Restored ${summary.customerCount} customers, ${summary.projectCount} projects, ${summary.documentCount} documents."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    transientState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = err.message ?: "Failed to restore backup archive."
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun saveSettings(
